@@ -1,0 +1,34 @@
+# Secretos y configuracion sensible (AGENTS.md seccion 9)
+google-services.json
+GoogleService-Info.plist
+.env
+.env.*
+*.pem
+*.key
+*-firebase-adminsdk-*.json
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+local.properties
+key.properties
+*.jks
+*.keystore
+opencode.json
+opencode.jsonc
+
+# Sistema operativo e IDE
+.DS_Store
+Thumbs.db
+*.iml
+.idea/
+.vscode/
+# Node.js / Firebase Functions / Emulador
+node_modules/
+functions/node_modules/
+functions/lib/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+firebase-export-*/
