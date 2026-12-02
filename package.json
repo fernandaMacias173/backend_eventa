@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "test:b3": "node --test tests/logo_poc.test.mjs",
     "test": "firebase emulators:exec --only firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/firestore.test.mjs\""
   },
   "devDependencies": {

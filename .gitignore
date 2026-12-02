@@ -3,6 +3,9 @@ google-services.json
 GoogleService-Info.plist
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
 *.pem
 *.key
 *-firebase-adminsdk-*.json
