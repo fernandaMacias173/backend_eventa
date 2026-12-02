@@ -1,0 +1,16 @@
+{
+  "name": "eventaflex-reglas",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/firestore.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "12.19.0",
+    "firebase-tools": "15.37.0"
+  }
+}

@@ -1,0 +1,207 @@
+import { readFileSync } from 'node:fs';
+import { before, after, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { doc, collection, collectionGroup, query, where, getDoc, getDocs, setDoc, updateDoc,
+  deleteDoc, Timestamp, deleteField, setLogLevel } from 'firebase/firestore';
+
+// Solo emulador local: nunca se usan configuraciones, usuarios ni datos reales.
+const projectId = 'demo-eventaflex';
+const ahora = Timestamp.fromDate(new Date('2026-12-02T12:00:00Z'));
+const tiempos = { creadoEn: ahora, actualizadoEn: ahora };
+const negocio = () => ({ nombre: 'Negocio sintetico', correo: 'prueba@example.invalid', telefono: '+593000000000',
+  logoPath: '', clausulas: [], limiteProduccionDiario: 0, umbralAmarillo: 80,
+  umbralRecurrente: 1, umbralVip: 5, estado: 'activo', ultimoAcceso: ahora,
+  consentimientos: { terminos: ahora, privacidad: ahora, responsable: ahora }, ...tiempos });
+const cliente = () => ({ nombre: 'Cliente sintetico', whatsapp: '+593000000000', notas: '',
+  categoria: 'nuevo', totalEventos: 0, ...tiempos });
+const inventario = () => ({ nombre: 'Silla sintetica', categoria: 'Alquiler', precioCentavos: 2550,
+  reglaCobro: 'unidad', control: 'stock', stockTotal: 5, descuentosVolumen: [], fotoPath: '', activo: true, ...tiempos });
+const evento = () => ({ clienteId: 'c', clienteNombre: 'Cliente sintetico', fecha: ahora, fechaClave: '2026-12-02',
+  estado: 'borrador', items: [], descuentoCentavos: 0, descuentoMotivo: '', totalCentavos: 2550,
+  pagos: [], totalPagadoCentavos: 0, lugar: '', notas: '', direccionReferencia: '', ...tiempos });
+const gasto = () => ({ concepto: 'Harina sintetica', tipo: 'insumo', montoCentavos: 500, fecha: ahora, ...tiempos });
+const soporte = (id = 'a') => ({ negocioId: id, nombreNegocio: 'Negocio sintetico', mensaje: 'Consulta sintetica',
+  estado: 'abierto', ...tiempos });
+const rutas = ['Inventario/i', 'Clientes/c', 'Eventos/e', 'Eventos/e/Gastos/g', 'Portafolio/p', 'Recordatorios/r'];
+function datos(ruta, uid) {
+  if (ruta.startsWith('Inventario')) return inventario();
+  if (ruta.startsWith('Clientes')) return cliente();
+  if (ruta.includes('Gastos')) return gasto();
+  if (ruta.startsWith('Eventos')) return evento();
+  if (ruta.startsWith('Portafolio')) return { titulo: 'Foto sintetica', categoria: 'Pasteles',
+    fotoPath: `negocios/${uid}/portafolio/p.jpg`, ...tiempos };
+  return { titulo: 'Recordatorio sintetico', fechaHora: ahora, completado: false, ...tiempos };
+}
+let entorno;
+const db = (uid, claims = {}) => entorno.authenticatedContext(uid, claims).firestore();
+before(async () => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST ?? '', /^127\.0\.0\.1:8085$/);
+  setLogLevel('silent');
+  entorno = await initializeTestEnvironment({ projectId,
+    firestore: { host: '127.0.0.1', port: 8085, rules: readFileSync('firestore.rules', 'utf8') } });
+});
+after(async () => { if (entorno) await entorno.cleanup(); });
+beforeEach(async () => {
+  await entorno.clearFirestore();
+  await entorno.withSecurityRulesDisabled(async contexto => {
+    const fs = contexto.firestore();
+    for (const uid of ['a', 'b', 'suspendido']) {
+      await setDoc(doc(fs, `Negocios/${uid}`), { ...negocio(), estado: uid === 'suspendido' ? 'suspendido' : 'activo' });
+      for (const ruta of rutas) await setDoc(doc(fs, `Negocios/${uid}/${ruta}`), datos(ruta, uid));
+      await setDoc(doc(fs, `Soporte/${uid}`), soporte(uid));
+    }
+  });
+});
+
+test('F1: registro con mapa exacto y login con set merge solo ultimoAcceso', async () => {
+  const ref = doc(db('nuevo'), 'Negocios/nuevo');
+  await assertSucceeds(setDoc(ref, negocio()));
+  await assertSucceeds(setDoc(ref, { ultimoAcceso: Timestamp.now() }, { merge: true }));
+  assert.equal((await getDoc(ref)).data().nombre, 'Negocio sintetico');
+});
+test('anonimos: documento, todas las subcolecciones, Soporte y escrituras denegadas', async () => {
+  const fs = entorno.unauthenticatedContext().firestore();
+  for (const ruta of ['Negocios/a', ...rutas.map(r => `Negocios/a/${r}`), 'Soporte/a']) {
+    await assertFails(getDoc(doc(fs, ruta)));
+    await assertFails(setDoc(doc(fs, ruta), {}));
+    await assertFails(deleteDoc(doc(fs, ruta)));
+  }
+});
+test('dueño: lectura propia, edición y ninguna lectura/escritura/borrado cruzado', async () => {
+  const fs = db('a');
+  await assertSucceeds(getDoc(doc(fs, 'Negocios/a')));
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a'), { nombre: 'Nuevo nombre sintetico' }));
+  for (const ruta of ['Negocios/b', ...rutas.map(r => `Negocios/b/${r}`), 'Soporte/b']) {
+    await assertFails(getDoc(doc(fs, ruta)));
+    await assertFails(updateDoc(doc(fs, ruta), { actualizadoEn: ahora }));
+    await assertFails(deleteDoc(doc(fs, ruta)));
+  }
+});
+for (const ruta of rutas) {
+  test(`aislamiento y acceso legitimo a ${ruta}`, async () => {
+    await assertSucceeds(getDoc(doc(db('a'), `Negocios/a/${ruta}`)));
+    await assertSucceeds(setDoc(doc(db('a'), `Negocios/a/${ruta}`), datos(ruta, 'a')));
+    await assertFails(setDoc(doc(db('b'), `Negocios/a/${ruta}`), datos(ruta, 'a')));
+    await assertFails(getDocs(collection(db('b'), `Negocios/a/${ruta.substring(0, ruta.lastIndexOf('/'))}`)));
+    await assertSucceeds(getDocs(collection(db('a'), `Negocios/a/${ruta.substring(0, ruta.lastIndexOf('/'))}`)));
+  });
+}
+test('alta solo propia activa: rechaza suspendido, campos desconocidos y claim autoasignado', async () => {
+  const fs = db('nuevo');
+  for (const cambio of [{ estado: 'suspendido' }, { estado: 'invalido' }, { admin: true }, { nombre: 5 },
+    { consentimientos: { terminos: true, privacidad: ahora, responsable: ahora } }, { ultimoAcceso: 'hoy' }]) {
+    await assertFails(setDoc(doc(fs, 'Negocios/nuevo'), { ...negocio(), ...cambio }));
+  }
+  await assertFails(setDoc(doc(fs, 'Negocios/otro'), negocio()));
+  await assertFails(setDoc(doc(db('a'), 'Negocios/a'), { ultimoAcceso: ahora }));
+});
+test('dueño no cambia ni elimina estado; negocio no se borra por ningún cliente', async () => {
+  await assertFails(updateDoc(doc(db('a'), 'Negocios/a'), { estado: 'suspendido' }));
+  await assertFails(updateDoc(doc(db('a'), 'Negocios/a'), { estado: deleteField() }));
+  for (const fs of [db('a'), db('admin', { admin: true }), db('b')]) {
+    await assertFails(deleteDoc(doc(fs, 'Negocios/a')));
+  }
+});
+test('suspensión bloquea documento, subcolecciones y Soporte; reactivación restaura acceso', async () => {
+  const fs = db('suspendido');
+  for (const ruta of ['Negocios/suspendido', ...rutas.map(r => `Negocios/suspendido/${r}`), 'Soporte/suspendido']) {
+    await assertFails(getDoc(doc(fs, ruta)));
+    await assertFails(updateDoc(doc(fs, ruta), { actualizadoEn: ahora }));
+    await assertFails(deleteDoc(doc(fs, ruta)));
+  }
+  await assertFails(setDoc(doc(fs, 'Soporte/nuevo'), soporte('suspendido')));
+  await assertSucceeds(updateDoc(doc(db('admin', { admin: true }), 'Negocios/suspendido'), { estado: 'activo' }));
+  await assertSucceeds(getDoc(doc(fs, 'Negocios/suspendido')));
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/suspendido/Clientes/c'), { notas: 'Reactivado' }));
+});
+test('admin lee documentos/lista, solo cambia estado, no crea ni edita otros campos', async () => {
+  const fs = db('admin', { admin: true });
+  await assertSucceeds(getDocs(collection(fs, 'Negocios')));
+  await assertSucceeds(getDoc(doc(fs, 'Negocios/suspendido')));
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a'), { estado: 'suspendido' }));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a'), { estado: 'otro' }));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a'), { nombre: 'Prohibido' }));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a'), { estado: 'activo', actualizadoEn: Timestamp.now() }));
+  await assertFails(setDoc(doc(fs, 'Negocios/admin'), negocio()));
+  await assertFails(getDocs(collection(db('a', { admin: false }), 'Negocios')));
+});
+test('RN04: admin nunca subcolecciones incluso con uid coincidente', async () => {
+  for (const fs of [db('admin', { admin: true }), db('a', { admin: true })]) {
+    for (const ruta of rutas) {
+      const ref = doc(fs, `Negocios/a/${ruta}`);
+      await assertFails(getDoc(ref));
+      await assertFails(setDoc(ref, datos(ruta, 'a')));
+      await assertFails(deleteDoc(ref));
+      await assertFails(getDocs(collection(fs, `Negocios/a/${ruta.substring(0, ruta.lastIndexOf('/'))}`)));
+    }
+  }
+});
+test('Soporte: dueño crea/lee solo propio; no responde, edita o borra', async () => {
+  const fs = db('a');
+  await assertSucceeds(setDoc(doc(fs, 'Soporte/nuevo'), soporte()));
+  await assertSucceeds(getDoc(doc(fs, 'Soporte/nuevo')));
+  await assertSucceeds(getDocs(query(collection(fs, 'Soporte'), where('negocioId', '==', 'a'))));
+  await assertFails(getDocs(collection(fs, 'Soporte')));
+  await assertFails(setDoc(doc(fs, 'Soporte/falso'), soporte('b')));
+  await assertFails(setDoc(doc(fs, 'Soporte/respondido'), { ...soporte(), estado: 'respondido', respuesta: 'Falsa', respondidoEn: ahora }));
+  await assertFails(updateDoc(doc(fs, 'Soporte/a'), { mensaje: 'Edicion' }));
+  await assertFails(deleteDoc(doc(fs, 'Soporte/a')));
+});
+test('Soporte: admin responde/cierra, no suplanta autor ni altera consulta ni borra', async () => {
+  const fs = db('admin', { admin: true });
+  const ref = doc(fs, 'Soporte/a');
+  await assertSucceeds(getDocs(collection(fs, 'Soporte')));
+  await assertSucceeds(updateDoc(ref, { estado: 'respondido', respuesta: 'Respuesta sintetica', respondidoEn: ahora }));
+  await assertSucceeds(updateDoc(ref, { estado: 'cerrado' }));
+  await assertFails(updateDoc(ref, { negocioId: 'b' }));
+  await assertFails(updateDoc(ref, { mensaje: 'Reescrito' }));
+  await assertFails(updateDoc(ref, { estado: 'invalido' }));
+  await assertFails(deleteDoc(ref));
+  await assertFails(setDoc(doc(fs, 'Soporte/suplantado'), soporte('admin')));
+});
+test('Soporte: respuesta requiere texto y timestamp; tipos inválidos rechazados', async () => {
+  const ref = doc(db('admin', { admin: true }), 'Soporte/a');
+  for (const cambio of [{ estado: 'respondido' }, { estado: 'respondido', respuesta: '', respondidoEn: ahora },
+    { estado: 'respondido', respuesta: 'Respuesta', respondidoEn: 'hoy' }]) await assertFails(updateDoc(ref, cambio));
+  await assertFails(setDoc(doc(db('a'), 'Soporte/invalido'), { ...soporte(), mensaje: 42 }));
+});
+test('tipos críticos y rutas Storage de otro negocio son rechazados', async () => {
+  const fs = db('a');
+  for (const [ruta, cambio] of [['Inventario/i', { precioCentavos: 25.5 }], ['Inventario/i', { control: 'otro' }],
+    ['Inventario/i', { reglaCobro: 'otro' }], ['Inventario/i', { stockTotal: -1 }],
+    ['Inventario/i', { fotoPath: 'negocios/b/catalogo/i.jpg' }], ['Clientes/c', { categoria: 'VIP' }],
+    ['Clientes/c', { latitud: 91 }], ['Eventos/e', { totalCentavos: 25.5 }], ['Eventos/e', { estado: 'otro' }],
+    ['Eventos/e', { fechaClave: '02/12/2026' }], ['Eventos/e', { pagos: {} }],
+    ['Eventos/e/Gastos/g', { montoCentavos: 5.5 }], ['Eventos/e/Gastos/g', { tipo: 'ayudante' }],
+    ['Portafolio/p', { fotoPath: 'negocios/b/portafolio/p.jpg' }], ['Recordatorios/r', { completado: 'si' }]]) {
+    await assertFails(updateDoc(doc(fs, `Negocios/a/${ruta}`), cambio));
+  }
+});
+test('pagos existentes no desaparecen; eventos terminales y sus gastos no se editan', async () => {
+  const fs = db('a');
+  const ref = doc(fs, 'Negocios/a/Eventos/e');
+  const pago = { id: 'p1', montoCentavos: 1000, fecha: ahora, nota: '' };
+  await assertSucceeds(updateDoc(ref, { pagos: [pago], totalPagadoCentavos: 1000, estado: 'reservaParcial' }));
+  await assertFails(updateDoc(ref, { pagos: [] }));
+  await assertFails(deleteDoc(ref));
+  await assertSucceeds(updateDoc(ref, { estado: 'cancelado' }));
+  await assertFails(updateDoc(ref, { notas: 'Cambio' }));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'), { montoCentavos: 600 }));
+});
+test('coordenadas opcionales, dinero entero y gastos ayudante válidos', async () => {
+  const fs = db('a');
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a/Clientes/c'), { direccionReferencia: 'Direccion sintetica' }));
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a/Clientes/c'), { latitud: -0.69, longitud: -80.09 }));
+  await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/ay'),
+    { ...gasto(), tipo: 'ayudante', nombreAyudante: 'Persona sintetica' }));
+});
+test('rutas desconocidas y consultas collectionGroup denegadas', async () => {
+  for (const fs of [db('a'), db('admin', { admin: true })]) {
+    for (const ruta of ['Otra/x', 'Negocios/a/Otra/x', 'Negocios/a/Clientes/c/Privado/x', 'Negocios/a/Gastos/g']) {
+      await assertFails(getDoc(doc(fs, ruta)));
+      await assertFails(setDoc(doc(fs, ruta), tiempos));
+    }
+    await assertFails(getDocs(collectionGroup(fs, 'Clientes')));
+  }
+});
