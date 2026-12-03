@@ -1,111 +1,89 @@
 import { ErrorHttp } from './token.mjs';
 import { leerLimitado, LIMITE_LOGO } from './logo.mjs';
+import { prefiltroPng } from './prefiltro_png.mjs';
 
-function configurar({ cloudName, apiSecret }) {
+function configurar({ cloudName, apiSecret, apiKey }) {
   if (typeof cloudName !== 'string' || !/^[a-z0-9_-]{1,100}$/.test(cloudName) ||
+      typeof apiKey !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(apiKey) ||
       typeof apiSecret !== 'string' || !apiSecret || apiSecret.length > 4096) {
     throw new Error('Configuracion privada incompleta');
   }
 }
-
-function validarReferencia(publicId, tipo) {
+function referencia(publicId, tipo) {
   if (tipo !== 'authenticated' || typeof publicId !== 'string' ||
       !/^negocios\/[A-Za-z0-9_-]{1,128}\/logo\/logo$/.test(publicId)) throw new ErrorHttp(403);
 }
-
-async function digest(texto) {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto)));
+async function firmar(campos, secreto) {
+  // Valores solo del servidor y sin &; coincide con firma API SHA256 de Cloudinary.
+  const cadena = Object.keys(campos).sort().map(k => `${k}=${campos[k]}`).join('&');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(cadena + secreto)));
+  return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+function tiempo(ahora) {
+  const valor = Math.floor(ahora());
+  if (!Number.isSafeInteger(valor) || valor < 0) throw new ErrorHttp(503);
+  return valor;
 }
 
-// Secreto y firma solo existen en el cierre servidor y fetch de salida.
-export function crearLecturaCloudinary({ cloudName, apiSecret, solicitar = fetch }) {
-  configurar({ cloudName, apiSecret });
+// Canal interno de servidor: el handler autentica ANTES de llamar estos adaptadores.
+// Download API firmado evita la URL CDN estable sin versión tras sobrescribir logo.
+export function crearLecturaCloudinary({ cloudName, apiKey, apiSecret, solicitar = fetch,
+  ahora = () => Date.now() / 1000 }) {
+  configurar({ cloudName, apiKey, apiSecret });
   return async ({ publicId, tipo }) => {
-    validarReferencia(publicId, tipo);
+    referencia(publicId, tipo);
     try {
-      const recurso = `${publicId}.png`;
-      const hash = await digest(recurso + apiSecret);
-      const firma = btoa(String.fromCharCode(...hash)).replace(/\+/g, '-').replace(/\//g, '_').slice(0, 8);
-      const respuesta = await solicitar(
-        `https://res.cloudinary.com/${cloudName}/image/authenticated/s--${firma}--/${recurso}`, {
-          redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
-          headers: { 'Accept': 'image/png', 'Cache-Control': 'no-store' },
-        });
+      const timestamp = tiempo(ahora);
+      const campos = { expires_at: String(timestamp + 60), format: 'png', public_id: publicId,
+        timestamp: String(timestamp), type: 'authenticated' };
+      const query = new URLSearchParams({ ...campos, api_key: apiKey, signature: await firmar(campos, apiSecret) });
+      const respuesta = await solicitar(`https://api.cloudinary.com/v1_1/${cloudName}/image/download?${query}`, {
+        redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
+        headers: { Accept: 'image/png', 'Cache-Control': 'no-store' },
+      });
       if (respuesta.status !== 200 || respuesta.redirected ||
           respuesta.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'image/png') {
-        await respuesta.body?.cancel();
-        throw new ErrorHttp(502);
+        await respuesta.body?.cancel(); throw new ErrorHttp(502);
       }
-      // Consume stream con cota, no confía en Content-Length ni reenvía cabeceras.
-      return await leerLimitado(respuesta, LIMITE_LOGO);
-    } catch {
-      // No propagar URL firmada, apiSecret, cuerpo de error ni cabeceras proveedor.
-      throw new ErrorHttp(502);
-    }
+      const bytes = await leerLimitado(respuesta, LIMITE_LOGO);
+      prefiltroPng(bytes); // Rechaza también cabecera/dimensiones inesperadas del proveedor.
+      return bytes;
+    } catch { throw new ErrorHttp(502); }
   };
 }
 
-// Adaptador aislado, NO conectado al PUT de la POC. Falta validador real aprobado.
-// No hay flag de bypass, validador por defecto, preset unsigned ni firma para cliente.
-export function crearSubidaCloudinary({ cloudName, apiKey, apiSecret, verificarToken,
-  consultarEstado, validarPng, solicitar = fetch, ahora = () => Date.now() / 1000 }) {
-  configurar({ cloudName, apiSecret });
-  if (typeof apiKey !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(apiKey) ||
-      [verificarToken, consultarEstado, validarPng].some(funcion => typeof funcion !== 'function')) {
-    throw new Error('Dependencias privadas de subida incompletas');
-  }
-  async function subir({ uid, token, bytes }) {
-    const datos = await verificarToken(token);
-    if (datos.admin === true || datos.sub !== uid || !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) {
-      throw new ErrorHttp(403);
-    }
-    if (await consultarEstado({ uid, token }) !== 'activo') throw new ErrorHttp(403);
-    if (!(bytes instanceof Uint8Array) || !bytes.length) throw new ErrorHttp(415);
-    if (bytes.length > LIMITE_LOGO) throw new ErrorHttp(413);
-    // Snapshot privado: cambios concurrentes del llamador no alteran el archivo.
-    const copia = Uint8Array.from(bytes);
-    try {
-      // Validador solo inspecciona una copia; no puede mutar el snapshot subido.
-      if (await validarPng(copia.slice()) !== true) throw new ErrorHttp(415);
-    } catch { throw new ErrorHttp(415); }
+export function crearSubidaCloudinary({ cloudName, apiKey, apiSecret, preset, solicitar = fetch,
+  ahora = () => Date.now() / 1000 }) {
+  configurar({ cloudName, apiKey, apiSecret });
+  if (typeof preset !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(preset)) throw new Error('Preset no configurado');
+  return async ({ uid, bytes }) => {
     const publicId = `negocios/${uid}/logo/logo`;
-    const tiempo = Math.floor(ahora());
-    if (!Number.isSafeInteger(tiempo) || tiempo < 0) throw new ErrorHttp(503);
+    referencia(publicId, 'authenticated');
+    if (!(bytes instanceof Uint8Array) || bytes.length > LIMITE_LOGO) throw new ErrorHttp(413);
+    const copia = Uint8Array.from(bytes);
+    const cabecera = prefiltroPng(copia);
     try {
       const campos = { allowed_formats: 'png', invalidate: 'true', overwrite: 'true',
-        public_id: publicId, timestamp: String(tiempo), type: 'authenticated' };
-      const cadena = Object.keys(campos).sort().map(clave => `${clave}=${campos[clave]}`).join('&');
-      const firma = [...await digest(cadena + apiSecret)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+        public_id: publicId, timestamp: String(tiempo(ahora)), type: 'authenticated', upload_preset: preset };
       const formulario = new FormData();
       for (const [clave, valor] of Object.entries(campos)) formulario.set(clave, valor);
       formulario.set('file', new Blob([copia], { type: 'image/png' }), 'logo.png');
       formulario.set('api_key', apiKey);
-      formulario.set('signature', firma);
+      formulario.set('signature', await firmar(campos, apiSecret));
       const respuesta = await solicitar(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-        method: 'POST', body: formulario, redirect: 'error', cache: 'no-store',
-        signal: AbortSignal.timeout(10000),
+        method: 'POST', body: formulario, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
       });
       if (respuesta.status !== 200 || respuesta.redirected ||
           !/^application\/json(?:;|$)/i.test(respuesta.headers.get('Content-Type') ?? '')) {
-        await respuesta.body?.cancel();
-        throw new ErrorHttp(502);
+        await respuesta.body?.cancel(); throw new ErrorHttp(502);
       }
-      const resultado = JSON.parse(new TextDecoder('utf-8', { fatal: true })
-        .decode(await leerLimitado(respuesta, 65536)));
+      const resultado = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await leerLimitado(respuesta, 65536)));
       if (resultado.public_id !== publicId || resultado.type !== 'authenticated' ||
           resultado.resource_type !== 'image' || resultado.format !== 'png' ||
-          !Number.isSafeInteger(resultado.bytes) || resultado.bytes < 1 || resultado.bytes > LIMITE_LOGO) {
-        throw new ErrorHttp(502);
-      }
-      // Nunca devolver secure_url, url, firma o respuesta cruda. No escribe logoPath.
+          !Number.isSafeInteger(resultado.bytes) || resultado.bytes < 1 || resultado.bytes > LIMITE_LOGO ||
+          resultado.width !== cabecera.ancho || resultado.height !== cabecera.alto) throw new ErrorHttp(502);
+      // No escribe Firestore ni devuelve URLs/firma/metadata cruda. Sin compensación destructiva.
       return { publicId };
     } catch { throw new ErrorHttp(502); }
-  }
-  return async entrada => {
-    try { return await subir(entrada); }
-    catch (error) {
-      if (error instanceof ErrorHttp) throw new ErrorHttp(error.estado);
-      throw new ErrorHttp(503);
-    }
   };
 }

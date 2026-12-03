@@ -21,6 +21,13 @@ function chunk(tipo, datos) {
   return Buffer.concat([longitud, cuerpo, crc]);
 }
 const firma = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+export function cabeceraSintetica({ ancho = 1, alto = 1, profundidad = 8, tipoColor = 6,
+  compresion = 0, filtro = 0, entrelazado = 0 } = {}) {
+  const datos = Buffer.alloc(13);
+  datos.writeUInt32BE(ancho); datos.writeUInt32BE(alto, 4);
+  datos.set([profundidad, tipoColor, compresion, filtro, entrelazado], 8);
+  return Buffer.concat([firma, chunk('IHDR', datos)]);
+}
 function png({ ancho = 1, alto = 1, crudo, extras = [], comprimido } = {}) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(ancho); ihdr.writeUInt32BE(alto, 4);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crearVerificador, ErrorHttp } from '../worker-poc/token.mjs';
 import { crearPocLogo, crearConsultaEstado, leerLimitado, LIMITE_LOGO } from '../worker-poc/logo.mjs';
+import { crearFixturePng } from './fixtures/png_sintetico.mjs';
 
 // Claves sintéticas efímeras: nunca se leen credenciales ni se accede a la red.
 const algoritmo = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048,
@@ -57,7 +58,7 @@ function solicitud({ metodo = 'GET', ruta = '/negocios/negocioA/logo/logo.png',
 }
 function entorno({ estado = 'activo', obtenerLogo } = {}) {
   const llamadas = [];
-  const manejar = crearPocLogo({ verificarToken,
+  const manejar = crearPocLogo({ verificarToken, origenPublico: 'https://poc.invalid', subirLogo: async () => {},
     consultarEstado: async datos => { llamadas.push(['estado', datos.uid]); return estado; },
     obtenerLogo: obtenerLogo ?? (async datos => { llamadas.push(['logo', datos]); return new Uint8Array([1, 2]); }),
   });
@@ -129,13 +130,13 @@ test('lector cancela stream al exceder límite', async () => {
   await rechaza(() => leerLimitado(new Response(stream)), 413);
   assert.equal(cancelado, true);
 });
-test('PUT cerrado: MIME/encoding inválidos 415, exceso 413 y cualquier supuesto PNG 501', async () => {
+test('PUT: MIME/encoding inválidos 415, exceso 413, cabecera inválida 415 y prefiltro válido 200', async () => {
   for (const [cuerpo, cabeceras, esperado] of [
     ['<svg/>', { 'Content-Type': 'image/svg+xml' }, 415],
     ['abc', { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip' }, 415],
     [new Uint8Array(500001), { 'Content-Type': 'image/png' }, 413],
-    ['PNG falso', { 'Content-Type': 'image/png' }, 501],
-    [new Uint8Array(500000), { 'Content-Type': 'image/png' }, 501],
+    ['PNG falso', { 'Content-Type': 'image/png' }, 415],
+    [crearFixturePng('limite_500000'), { 'Content-Type': 'image/png' }, 200],
   ]) {
     const { manejar, llamadas } = entorno();
     assert.equal((await manejar(solicitud({ metodo: 'PUT', cuerpo, cabeceras }))).status, esperado);

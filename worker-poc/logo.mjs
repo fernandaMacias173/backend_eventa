@@ -1,4 +1,5 @@
 import { ErrorHttp } from './token.mjs';
+import { prefiltroPng } from './prefiltro_png.mjs';
 
 export const LIMITE_LOGO = 500000;
 const cabecerasPrivadas = {
@@ -51,9 +52,9 @@ export function crearConsultaEstado({ proyecto, solicitar = fetch }) {
   };
 }
 
-// POC deliberadamente sin entrypoint de despliegue ni adaptador Cloudinary.
-// obtenerLogo solo admite bytes de una dependencia de servidor, nunca URL/Response.
-export function crearPocLogo({ verificarToken, consultarEstado, obtenerLogo }) {
+// Núcleo HTTP compartido por el entrypoint real y pruebas con dependencias fake.
+// origenPublico se valida en el entrypoint; jamás se construye logoPath desde Host.
+export function crearPocLogo({ verificarToken, consultarEstado, obtenerLogo, subirLogo, origenPublico }) {
   return async solicitud => {
     try {
       const url = new URL(solicitud.url);
@@ -70,10 +71,13 @@ export function crearPocLogo({ verificarToken, consultarEstado, obtenerLogo }) {
       if (solicitud.method === 'PUT') {
         if (solicitud.headers.get('Content-Type') !== 'image/png' ||
             solicitud.headers.has('Content-Encoding')) throw new ErrorHttp(415);
-        await leerLimitado(solicitud);
-        // No aceptar siquiera un PNG aparentemente válido sin decodificador verificado.
-        // No hay llamada de subida ni escritura en Firestore.
-        throw new ErrorHttp(501);
+        if (!subirLogo || !origenPublico) throw new ErrorHttp(503);
+        const bytes = await leerLimitado(solicitud);
+        prefiltroPng(bytes);
+        await subirLogo({ uid: datos.sub, bytes });
+        return Response.json({ logoPath: `${origenPublico}/negocios/${datos.sub}/logo/logo.png` }, {
+          headers: cabecerasPrivadas,
+        });
       }
       if (!obtenerLogo) throw new ErrorHttp(503);
       const bytes = await obtenerLogo({ publicId, tipo: 'authenticated' });

@@ -5,6 +5,7 @@ import { crearResolverFirebase, crearVerificadorFirebase } from '../worker-poc/c
 import { crearLecturaCloudinary, crearSubidaCloudinary } from '../worker-poc/cloudinary.mjs';
 import { crearPocLogo } from '../worker-poc/logo.mjs';
 import { ErrorHttp } from '../worker-poc/token.mjs';
+import { crearFixturePng } from './fixtures/png_sintetico.mjs';
 
 // Sin red real, cuentas, secretos del entorno ni importaciones de paquetes externos.
 const algoritmo = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048,
@@ -146,17 +147,21 @@ test('JWT que expira durante consulta JWK no se acepta', async () => {
   await fallo(() => verificar(`${cuerpo}.${Buffer.from(firma).toString('base64url')}`), 401);
 });
 
-const config = { cloudName: 'cuenta-prueba', apiSecret: 'secreto-sintetico' };
+const config = { cloudName: 'cuenta-prueba', apiSecret: 'secreto-sintetico', apiKey: 'clave-sintetica',
+  preset: 'preset-sintetico', ahora: () => 1700000000 };
 const referencia = { publicId: 'negocios/negocioA/logo/logo', tipo: 'authenticated' };
 test('Cloudinary lectura: SHA256 determinista solo servidor, bytes y sin token de Firebase', async () => {
   const leer = crearLecturaCloudinary({ ...config, solicitar: async (url, opciones) => {
-    const firma = createHash('sha256').update('negocios/negocioA/logo/logo.pngsecreto-sintetico').digest('base64url').slice(0, 8);
-    assert.equal(url, `https://res.cloudinary.com/cuenta-prueba/image/authenticated/s--${firma}--/negocios/negocioA/logo/logo.png`);
+    const enlace = new URL(url);
+    assert.equal(enlace.origin + enlace.pathname, 'https://api.cloudinary.com/v1_1/cuenta-prueba/image/download');
+    const cadena = 'expires_at=1700000060&format=png&public_id=negocios/negocioA/logo/logo&timestamp=1700000000&type=authenticated';
+    assert.equal(enlace.searchParams.get('signature'), createHash('sha256').update(cadena + config.apiSecret).digest('hex'));
+    assert.equal(enlace.searchParams.get('type'), 'authenticated');
     assert.equal(opciones.redirect, 'error'); assert.equal(opciones.cache, 'no-store');
     assert.equal(opciones.headers.Authorization, undefined);
-    return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } });
+    return new Response(crearFixturePng('valido_1'), { headers: { 'Content-Type': 'image/png' } });
   } });
-  assert.deepEqual(await leer(referencia), new Uint8Array([1, 2, 3]));
+  assert.deepEqual(await leer(referencia), new Uint8Array(crearFixturePng('valido_1')));
 });
 test('Cloudinary no permite URL/tipo público/catálogo/rutas fuera namespace', async () => {
   const leer = crearLecturaCloudinary({ ...config, solicitar: () => assert.fail('No debe consultar') });
@@ -173,7 +178,7 @@ test('Cloudinary rechaza redirect/error/cuota/MIME/exceso sin filtrar respuesta'
   }
 });
 test('Cloudinary stream sin longitud: 500000 OK, exceso cancela sin leer infinito', async () => {
-  const leer = crearLecturaCloudinary({ ...config, solicitar: async () => new Response(new Uint8Array(500000),
+  const leer = crearLecturaCloudinary({ ...config, solicitar: async () => new Response(crearFixturePng('limite_500000'),
     { headers: { 'Content-Type': 'image/png' } }) });
   assert.equal((await leer(referencia)).length, 500000);
   let cancelado = false;
@@ -193,48 +198,32 @@ test('handler con adaptador Cloudinary fake no filtra firma/cabeceras ni errores
   assert.doesNotMatch(await respuesta.text(), /firma|res.cloudinary|secreto/);
 });
 
-const subidaBase = { ...config, apiKey: 'clave-sintetica',
-  verificarToken: async () => ({ sub: 'negocioA' }), consultarEstado: async () => 'activo',
-  validarPng: async () => true, ahora: () => 1700000000 };
-const entrada = { uid: 'negocioA', token: 'sintetico', bytes: new Uint8Array([1, 2, 3]) };
-test('subida aislada exige dependencias: no existe validador por defecto', () => {
-  assert.throws(() => crearSubidaCloudinary({ ...subidaBase, validarPng: undefined }));
+const subidaBase = config;
+const entrada = { uid: 'negocioA', bytes: crearFixturePng('valido_1') };
+test('subida exige preset de servidor configurado', () => {
+  assert.throws(() => crearSubidaCloudinary({ ...subidaBase, preset: undefined }));
 });
-test('ningún rechazo auth/estado/validador/tamaño invoca proveedor', async () => {
-  for (const opciones of [
-    { verificarToken: async () => { throw new ErrorHttp(401); } },
-    { verificarToken: async () => ({ sub: 'otro' }) },
-    { verificarToken: async () => ({ sub: 'negocioA', admin: true }) },
-    { consultarEstado: async () => 'suspendido' }, { consultarEstado: async () => null },
-    { validarPng: async () => false }, { validarPng: async () => undefined },
-    { validarPng: async () => { throw new Error('PNG corrupto'); } },
-  ]) {
-    let llamadas = 0;
-    const subir = crearSubidaCloudinary({ ...subidaBase, ...opciones,
-      solicitar: () => { llamadas++; assert.fail('No debe subir'); } });
-    await assert.rejects(() => subir(entrada));
-    assert.equal(llamadas, 0);
-  }
+test('ningún rechazo de cabecera/tamaño invoca proveedor', async () => {
   const subir = crearSubidaCloudinary({ ...subidaBase, solicitar: () => assert.fail('No debe subir') });
   await fallo(() => subir({ ...entrada, bytes: new Uint8Array(500001) }), 413);
   await fallo(() => subir({ ...entrada, bytes: new Uint8Array() }), 415);
+  await fallo(() => subir({ ...entrada, bytes: crearFixturePng('crc_malo') }), 415);
 });
 test('subida fake firmada: campos exactos, namespace derivado, snapshot y solo resultado mínimo', async () => {
-  const original = new Uint8Array([1, 2, 3]);
-  const subir = crearSubidaCloudinary({ ...subidaBase, validarPng: async copia => {
-    original[0] = 9; copia[0] = 8; return true; // Solo doble: NO demuestra PNG válido.
-  }, solicitar: async (url, opciones) => {
+  const original = crearFixturePng('valido_1');
+  const subir = crearSubidaCloudinary({ ...subidaBase, solicitar: async (url, opciones) => {
     assert.equal(url, 'https://api.cloudinary.com/v1_1/cuenta-prueba/image/upload');
     assert.equal(opciones.redirect, 'error'); assert.equal(opciones.method, 'POST');
     const form = opciones.body;
     assert.equal(form.get('type'), 'authenticated');
     assert.equal(form.get('public_id'), referencia.publicId);
-    assert.equal(form.has('upload_preset'), false);
-    const cadena = 'allowed_formats=png&invalidate=true&overwrite=true&public_id=negocios/negocioA/logo/logo&timestamp=1700000000&type=authenticated';
+    assert.equal(form.get('upload_preset'), config.preset);
+    const cadena = 'allowed_formats=png&invalidate=true&overwrite=true&public_id=negocios/negocioA/logo/logo&timestamp=1700000000&type=authenticated&upload_preset=preset-sintetico';
     assert.equal(form.get('signature'), createHash('sha256').update(cadena + config.apiSecret).digest('hex'));
-    assert.deepEqual(new Uint8Array(await form.get('file').arrayBuffer()), new Uint8Array([1, 2, 3]));
+    original[0] = 0;
+    assert.deepEqual(new Uint8Array(await form.get('file').arrayBuffer()), new Uint8Array(crearFixturePng('valido_1')));
     return Response.json({ public_id: referencia.publicId, type: 'authenticated', resource_type: 'image',
-      format: 'png', bytes: 3, secure_url: 'https://firmada.invalid' });
+      format: 'png', bytes: 68, width: 1, height: 1, secure_url: 'https://firmada.invalid' });
   } });
   assert.deepEqual(await subir({ ...entrada, bytes: original }), { publicId: referencia.publicId });
 });
