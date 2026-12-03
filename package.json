@@ -6,7 +6,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/firestore.test.mjs\""
+    "test": "firebase emulators:exec --only firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/firestore.test.mjs\"",
+    "emulators": "firebase emulators:start --project demo-eventaflex",
+    "deploy:rules": "firebase deploy --only firestore:rules --project eventaflex",
+    "deploy:indexes": "firebase deploy --only firestore:indexes --project eventaflex",
+    "deploy:firestore": "firebase deploy --only firestore --project eventaflex"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.2",

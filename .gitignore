@@ -32,3 +32,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 firebase-export-*/
+# Secretos Cloudflare Worker (DERCAS 24, AGENTS.md seccion 9)
+.dev.vars
+.dev.vars.*
+# Estado local de Cloudflare Wrangler (B3/B4); no versionar
+.wrangler/
