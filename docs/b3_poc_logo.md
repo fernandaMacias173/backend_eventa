@@ -29,7 +29,8 @@ Fecha de consulta: 2026-12-02. Contrato: DERCAS v2.4, 16, 18, 20–24,
   guardar archivos ni escribir `logoPath` ni intentar subir a Cloudinary real.
 - Sin entrypoint por defecto ni configuración Wrangler. El handler se ejecuta
   en memoria en Node 22 mediante las primitivas compatibles, no un servidor Node.
-  No se añadieron dependencias ni se modificaron reglas, colecciones o índices.
+  No se modificaron reglas, colecciones o índices. Se añadió fast-png solo como
+  devDependency para evaluación local autorizada; no al handler de producción.
 
 ## Propuesta de rutas, todavía no contrato de integración
 
@@ -54,14 +55,13 @@ validar compatibilidad con los uid reales del proyecto antes de fijar contrato.
 
 ## Bloqueos exactos y decisiones para continuar
 
-1. **Decodificación PNG real no implementada**. MIME, extensión, ocho bytes de
+1. **Validador PNG de producción bloqueado tras evaluación local negativa**. MIME, extensión, ocho bytes de
    firma o CRC de chunks no demuestran que IDAT/DEFLATE y filtros reconstruyan una
    imagen válida. Un archivo de 500000 bytes puede expandirse enormemente. No
    se improvisó un parser ni se enviaron datos sin validar para que Cloudinary
-   los validase después. Hace falta aprobar/evaluar un decodificador mantenido
-   (licencia, mantenimiento, límites de dimensiones/píxeles/memoria y CPU), o
-   una validación completa con primitivas que pase revisión y pruebas adversarias.
-   No se pide instalar un paquete concreto sin esa evaluación previa.
+   los validase después. fast-png 8.0.0 se instaló con autorización para evaluar:
+   con CRC=true acepta ancho cero/IDAT extra y expande iCCP sin cota API. No es
+   validador apto directo. Ver métricas y propuestas en decodificador_png.md.
 2. **Resolución JWK implementada, token real pendiente**. Ver apartado nuevo de
    fuentes y caché. No hay clave pública fija, parser X.509 casero ni URL del JWT.
    Solo se verificó con claves sintéticas y fetch simulado; no afirmar verificación
@@ -100,7 +100,8 @@ validar compatibilidad con los uid reales del proyecto antes de fijar contrato.
 - Valores recibidos no secretos: Cloud Name `gfbufvrk` y Upload Preset
   `eventaflex_preset`. Modo/configuración no verificados. No se usan en pruebas ni
   configuración desplegable; el adaptador de subida deliberadamente no usa preset.
-- Primero aprobar evaluación del decodificador y origen, revisar la resolución JWK.
+- Evaluación local de fast-png autorizada y ejecutada, resultado negativo para
+  producción. Aún falta aprobar cotas/validador seguro y origen; revisar JWK.
   Después autorización separada para pruebas nube con datos exclusivamente
   sintéticos y presupuesto cero, configuración privada y eventual despliegue.
   No agotar cuotas deliberadamente: simular fallos localmente y acordar una prueba
@@ -142,6 +143,7 @@ Desde `BACK`:
 
 ```powershell
 npm run test:b3
+npm run evaluar:png
 $env:JAVA_HOME='C:\Program Files\Java\jdk-21.0.12'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
 npm test
@@ -153,7 +155,7 @@ insuficiente para el emulador vigente; el ajuste anterior es solo del proceso.
 No instalar paquetes para reproducir si `node_modules` ya está disponible; si no,
 consultar antes de instalar. Las pruebas B3 no necesitan credenciales ni red.
 
-Resultado de esta ampliación: 60 pruebas B3 locales en verde y 21 pruebas Firestore
+Resultado actual: 76 pruebas B3 locales en verde y 21 pruebas Firestore
 contra emulador en verde; JSON y sintaxis de módulos válidos. Es evidencia local,
 **no** evidencia de viabilidad del sistema de imágenes en nube. La entrega Git
 de esta etapa parcial (commit, push y PR) no implica despliegue, viabilidad en nube
@@ -221,8 +223,10 @@ la llamada a Cloudinary. Resolver carreras/reintentos antes de integrar B4.
 
 ### Decodificador y mínimo necesario para continuar
 
-Evaluación concreta pendiente de aprobación: [decodificador_png.md](decodificador_png.md).
-No instalar ni habilitar upload usando `fast-png` directamente sin cotas verificadas.
+Evaluación local autorizada y ejecutada: [decodificador_png.md](decodificador_png.md).
+fast-png directo no pasa criterios de validador seguro, aunque 76 pruebas de
+caracterización/regresión estén verdes. No habilitar upload sin cotas verificadas.
+Métricas brutas: resultados_png_node.json. Guía segura: preparacion_worker.md.
 
 El usuario debe confirmar/configurar **en privado**, sin pegar secretos:
 1. Cuenta Workers **Free** y Cloudinary **Image and Video APIs Free**, sin tarjeta;
