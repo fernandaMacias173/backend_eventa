@@ -23,12 +23,25 @@ service cloud.firestore {
         d.get('latitud', 0) <= 90 && d.get('longitud', 0) is number &&
         d.get('longitud', 0) >= -180 && d.get('longitud', 0) <= 180;
     }
+    // Registro: todas las marcas de tiempo son la hora del servidor (evidencia LOPDP).
+    function negocioCreadoConHoraServidor(d) {
+      return d.creadoEn == request.time && d.ultimoAcceso == request.time &&
+        d.consentimientos.terminos == request.time &&
+        d.consentimientos.privacidad == request.time &&
+        d.consentimientos.responsable == request.time;
+    }
+    // Tras el registro el dueño no puede reescribir estos campos.
+    function negocioInmutableIntacto(nuevo, actual) {
+      return nuevo.creadoEn == actual.creadoEn && nuevo.correo == actual.correo &&
+        nuevo.consentimientos == actual.consentimientos;
+    }
     function negocioValido(d, id) {
       return campos(d, ['nombre', 'correo', 'telefono', 'logoPath', 'clausulas',
           'limiteProduccionDiario', 'umbralAmarillo', 'umbralRecurrente', 'umbralVip',
           'estado', 'ultimoAcceso', 'consentimientos'], []) &&
         d.nombre is string && d.correo is string && d.telefono is string &&
-        d.logoPath is string && (d.logoPath == '' || d.logoPath == 'negocios/' + id + '/logo/logo.png') &&
+        d.logoPath is string && (d.logoPath == '' ||
+          d.logoPath.matches('https://[A-Za-z0-9.-]+/negocios/' + id + '/logo/logo\\.png')) &&
         d.clausulas is list && d.limiteProduccionDiario is int && d.limiteProduccionDiario >= 0 &&
         d.umbralAmarillo is int && d.umbralAmarillo >= 0 && d.umbralAmarillo <= 100 &&
         d.umbralRecurrente is int && d.umbralRecurrente >= 0 &&
@@ -88,10 +101,12 @@ service cloud.firestore {
     match /Negocios/{uid} {
       allow read: if esAdmin() || (esDueno(uid) && resource.data.estado == 'activo');
       allow create: if esDueno(uid) && negocioValido(request.resource.data, uid) &&
+        negocioCreadoConHoraServidor(request.resource.data) &&
         request.resource.data.estado == 'activo';
       allow update: if
         (esDueno(uid) && resource.data.estado == 'activo' &&
-          request.resource.data.estado == resource.data.estado && negocioValido(request.resource.data, uid)) ||
+          request.resource.data.estado == resource.data.estado && negocioValido(request.resource.data, uid) &&
+          negocioInmutableIntacto(request.resource.data, resource.data)) ||
         (esAdmin() && request.resource.data.estado in ['activo', 'suspendido'] &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado']));
       allow delete: if false;

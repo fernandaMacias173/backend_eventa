@@ -18,7 +18,6 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
   let proyectoAnterior, verificarToken;
   return {
     async fetch(request, env) {
-      console.log('ENV', Object.keys(env));
       let respuesta, origenPermitido;
       try {
         const origenPublico = origen(env.ORIGEN_PUBLICO);
