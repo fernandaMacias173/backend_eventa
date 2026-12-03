@@ -1,0 +1,828 @@
+{
+  "node": "v22.17.0",
+  "plataforma": "win32",
+  "arquitectura": "x64",
+  "repeticionesPorProceso": 3,
+  "heapV8Mb": 32,
+  "timeoutMs": 10000,
+  "advertencia": "Solo Node. Heap no limita ArrayBuffer/RSS. No prueba Workers ni seguridad de archivos arbitrarios.",
+  "resultados": [
+    {
+      "caso": "valido_1",
+      "bytesEntrada": 68,
+      "resultado": "decodificado",
+      "ancho": 1,
+      "alto": 1,
+      "bytesPixeles": 4,
+      "bytesPerfil": 0,
+      "importMs": 28.454900000000002,
+      "antes": {
+        "rss": 39546880,
+        "heapUsed": 5575488,
+        "external": 2094986,
+        "arrayBuffers": 241559
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 1.2173000000000087,
+          "memoria": {
+            "rss": 40075264,
+            "heapUsed": 5632832,
+            "external": 2521053,
+            "arrayBuffers": 667586
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.2283999999999935,
+          "memoria": {
+            "rss": 40480768,
+            "heapUsed": 5649824,
+            "external": 2947064,
+            "arrayBuffers": 1093597
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.15859999999999275,
+          "memoria": {
+            "rss": 40890368,
+            "heapUsed": 5659120,
+            "external": 3373075,
+            "arrayBuffers": 1519608
+          }
+        }
+      ],
+      "picoRssBytes": 40890368
+    },
+    {
+      "caso": "valido_256",
+      "bytesEntrada": 334,
+      "resultado": "decodificado",
+      "ancho": 256,
+      "alto": 256,
+      "bytesPixeles": 262144,
+      "bytesPerfil": 0,
+      "importMs": 26.125300000000003,
+      "antes": {
+        "rss": 39776256,
+        "heapUsed": 5559376,
+        "external": 2372788,
+        "arrayBuffers": 519361
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 7.294600000000003,
+          "memoria": {
+            "rss": 42164224,
+            "heapUsed": 5738200,
+            "external": 4175897,
+            "arrayBuffers": 2322430
+          }
+        },
+        {
+          "cpuMs": 15,
+          "paredMs": 6.131900000000002,
+          "memoria": {
+            "rss": 44593152,
+            "heapUsed": 5840280,
+            "external": 5978950,
+            "arrayBuffers": 4125483
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 6.632400000000004,
+          "memoria": {
+            "rss": 48222208,
+            "heapUsed": 5920320,
+            "external": 7782003,
+            "arrayBuffers": 5928536
+          }
+        }
+      ],
+      "picoRssBytes": 48230400
+    },
+    {
+      "caso": "valido_512",
+      "bytesEntrada": 1096,
+      "resultado": "decodificado",
+      "ancho": 512,
+      "alto": 512,
+      "bytesPixeles": 1048576,
+      "bytesPerfil": 0,
+      "importMs": 30.400799999999997,
+      "antes": {
+        "rss": 40656896,
+        "heapUsed": 5639720,
+        "external": 3165458,
+        "arrayBuffers": 1312031
+      },
+      "muestras": [
+        {
+          "cpuMs": 46,
+          "paredMs": 14.688400000000001,
+          "memoria": {
+            "rss": 47480832,
+            "heapUsed": 5905544,
+            "external": 10474103,
+            "arrayBuffers": 8620636
+          }
+        },
+        {
+          "cpuMs": 32,
+          "paredMs": 25.922399999999996,
+          "memoria": {
+            "rss": 54517760,
+            "heapUsed": 6083104,
+            "external": 17782692,
+            "arrayBuffers": 15929225
+          }
+        },
+        {
+          "cpuMs": 32,
+          "paredMs": 4.6614,
+          "memoria": {
+            "rss": 61231104,
+            "heapUsed": 6199416,
+            "external": 25091281,
+            "arrayBuffers": 23237814
+          }
+        }
+      ],
+      "picoRssBytes": 61231104
+    },
+    {
+      "caso": "valido_1024",
+      "bytesEntrada": 4144,
+      "resultado": "decodificado",
+      "ancho": 1024,
+      "alto": 1024,
+      "bytesPixeles": 4194304,
+      "bytesPerfil": 0,
+      "importMs": 25.915699999999994,
+      "antes": {
+        "rss": 44044288,
+        "heapUsed": 5735248,
+        "external": 6299152,
+        "arrayBuffers": 4445725
+      },
+      "muestras": [
+        {
+          "cpuMs": 63,
+          "paredMs": 22.951399999999992,
+          "memoria": {
+            "rss": 69779456,
+            "heapUsed": 6111008,
+            "external": 35628917,
+            "arrayBuffers": 33775450
+          }
+        },
+        {
+          "cpuMs": 62,
+          "paredMs": 34.48440000000001,
+          "memoria": {
+            "rss": 58638336,
+            "heapUsed": 5727944,
+            "external": 39789047,
+            "arrayBuffers": 25449652
+          }
+        },
+        {
+          "cpuMs": 32,
+          "paredMs": 14.600799999999992,
+          "memoria": {
+            "rss": 74493952,
+            "heapUsed": 5799784,
+            "external": 48342223,
+            "arrayBuffers": 46488756
+          }
+        }
+      ],
+      "picoRssBytes": 74592256
+    },
+    {
+      "caso": "valido_2048",
+      "bytesEntrada": 16375,
+      "resultado": "decodificado",
+      "ancho": 2048,
+      "alto": 2048,
+      "bytesPixeles": 16777216,
+      "bytesPerfil": 0,
+      "importMs": 24.594300000000004,
+      "antes": {
+        "rss": 56893440,
+        "heapUsed": 5454864,
+        "external": 18911205,
+        "arrayBuffers": 17057778
+      },
+      "muestras": [
+        {
+          "cpuMs": 156,
+          "paredMs": 102.55839999999999,
+          "memoria": {
+            "rss": 107360256,
+            "heapUsed": 5541976,
+            "external": 86071405,
+            "arrayBuffers": 84217938
+          }
+        },
+        {
+          "cpuMs": 173,
+          "paredMs": 75.75490000000002,
+          "memoria": {
+            "rss": 123748352,
+            "heapUsed": 5619584,
+            "external": 102848621,
+            "arrayBuffers": 100962382
+          }
+        },
+        {
+          "cpuMs": 62,
+          "paredMs": 61.1336,
+          "memoria": {
+            "rss": 89989120,
+            "heapUsed": 5574168,
+            "external": 52484205,
+            "arrayBuffers": 50630738
+          }
+        }
+      ],
+      "picoRssBytes": 141176832
+    },
+    {
+      "caso": "limite_500000",
+      "bytesEntrada": 500000,
+      "resultado": "decodificado",
+      "ancho": 1,
+      "alto": 1,
+      "bytesPixeles": 4,
+      "bytesPerfil": 0,
+      "importMs": 31.477599999999995,
+      "antes": {
+        "rss": 44462080,
+        "heapUsed": 7394016,
+        "external": 4082703,
+        "arrayBuffers": 2229276
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 4.007400000000004,
+          "memoria": {
+            "rss": 44855296,
+            "heapUsed": 7459496,
+            "external": 4508770,
+            "arrayBuffers": 2655303
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 1.3984999999999985,
+          "memoria": {
+            "rss": 45277184,
+            "heapUsed": 7471224,
+            "external": 4934781,
+            "arrayBuffers": 3081314
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 1.7504000000000133,
+          "memoria": {
+            "rss": 44785664,
+            "heapUsed": 5437928,
+            "external": 4492373,
+            "arrayBuffers": 2638906
+          }
+        }
+      ],
+      "picoRssBytes": 45289472
+    },
+    {
+      "caso": "exceso_500001",
+      "bytesEntrada": 500001,
+      "resultado": "rechazado_por_tamano",
+      "importMs": 24.5663,
+      "antes": {
+        "rss": 44892160,
+        "heapUsed": 5440296,
+        "external": 4582704,
+        "arrayBuffers": 2729277
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 0.01279999999999859,
+          "memoria": {
+            "rss": 44900352,
+            "heapUsed": 5448432,
+            "external": 4582760,
+            "arrayBuffers": 2729293
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.004600000000010596,
+          "memoria": {
+            "rss": 44900352,
+            "heapUsed": 5449664,
+            "external": 4582760,
+            "arrayBuffers": 2729293
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.0037999999999982492,
+          "memoria": {
+            "rss": 44900352,
+            "heapUsed": 5450800,
+            "external": 4582760,
+            "arrayBuffers": 2729293
+          }
+        }
+      ],
+      "picoRssBytes": 44900352
+    },
+    {
+      "caso": "crc_malo",
+      "bytesEntrada": 68,
+      "resultado": "rechazado_decoder",
+      "errorTipo": "Error",
+      "importMs": 24.7817,
+      "antes": {
+        "rss": 39645184,
+        "heapUsed": 5543808,
+        "external": 2091939,
+        "arrayBuffers": 238512
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 0.513300000000001,
+          "memoria": {
+            "rss": 39702528,
+            "heapUsed": 5582464,
+            "external": 2124771,
+            "arrayBuffers": 271304
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.05250000000000199,
+          "memoria": {
+            "rss": 39727104,
+            "heapUsed": 5587520,
+            "external": 2157547,
+            "arrayBuffers": 304080
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.042099999999997806,
+          "memoria": {
+            "rss": 39759872,
+            "heapUsed": 5592904,
+            "external": 2190323,
+            "arrayBuffers": 336856
+          }
+        }
+      ],
+      "picoRssBytes": 39796736
+    },
+    {
+      "caso": "truncado",
+      "bytesEntrada": 50,
+      "resultado": "rechazado_decoder",
+      "errorTipo": "RangeError",
+      "importMs": 24.4645,
+      "antes": {
+        "rss": 39428096,
+        "heapUsed": 5572248,
+        "external": 2114715,
+        "arrayBuffers": 261288
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 1.0630000000000024,
+          "memoria": {
+            "rss": 40042496,
+            "heapUsed": 5622760,
+            "external": 2540763,
+            "arrayBuffers": 687296
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.22520000000000095,
+          "memoria": {
+            "rss": 40468480,
+            "heapUsed": 5630936,
+            "external": 2966755,
+            "arrayBuffers": 1113288
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.26189999999999714,
+          "memoria": {
+            "rss": 40898560,
+            "heapUsed": 5645536,
+            "external": 3392747,
+            "arrayBuffers": 1539280
+          }
+        }
+      ],
+      "picoRssBytes": 40898560
+    },
+    {
+      "caso": "filtro_invalido",
+      "bytesEntrada": 68,
+      "resultado": "rechazado_decoder",
+      "errorTipo": "Error",
+      "importMs": 27.7237,
+      "antes": {
+        "rss": 39424000,
+        "heapUsed": 5631368,
+        "external": 2210033,
+        "arrayBuffers": 356606
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 1.3293000000000035,
+          "memoria": {
+            "rss": 39952384,
+            "heapUsed": 5688296,
+            "external": 2636100,
+            "arrayBuffers": 782633
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.20820000000000505,
+          "memoria": {
+            "rss": 40353792,
+            "heapUsed": 5698264,
+            "external": 3062111,
+            "arrayBuffers": 1208644
+          }
+        },
+        {
+          "cpuMs": 16,
+          "paredMs": 0.2359000000000009,
+          "memoria": {
+            "rss": 40763392,
+            "heapUsed": 5716216,
+            "external": 3488122,
+            "arrayBuffers": 1634655
+          }
+        }
+      ],
+      "picoRssBytes": 40763392
+    },
+    {
+      "caso": "deflate_corrupto",
+      "bytesEntrada": 61,
+      "resultado": "rechazado_decoder",
+      "errorTipo": "Error",
+      "importMs": 26.615099999999998,
+      "antes": {
+        "rss": 39505920,
+        "heapUsed": 5550504,
+        "external": 2098076,
+        "arrayBuffers": 244649
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 0.6699999999999946,
+          "memoria": {
+            "rss": 39546880,
+            "heapUsed": 5594536,
+            "external": 2130908,
+            "arrayBuffers": 277441
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.07030000000000314,
+          "memoria": {
+            "rss": 39579648,
+            "heapUsed": 5601184,
+            "external": 2163684,
+            "arrayBuffers": 310217
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.10329999999999728,
+          "memoria": {
+            "rss": 39682048,
+            "heapUsed": 5616904,
+            "external": 2196460,
+            "arrayBuffers": 342993
+          }
+        }
+      ],
+      "picoRssBytes": 39682048
+    },
+    {
+      "caso": "cola_iend",
+      "bytesEntrada": 82,
+      "resultado": "decodificado",
+      "ancho": 1,
+      "alto": 1,
+      "bytesPixeles": 4,
+      "bytesPerfil": 0,
+      "importMs": 25.231700000000004,
+      "antes": {
+        "rss": 39608320,
+        "heapUsed": 5553640,
+        "external": 2111603,
+        "arrayBuffers": 258176
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 1.2393,
+          "memoria": {
+            "rss": 40161280,
+            "heapUsed": 5610944,
+            "external": 2537670,
+            "arrayBuffers": 684203
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.2685999999999993,
+          "memoria": {
+            "rss": 40570880,
+            "heapUsed": 5628048,
+            "external": 2963681,
+            "arrayBuffers": 1110214
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.24799999999999756,
+          "memoria": {
+            "rss": 40996864,
+            "heapUsed": 5643096,
+            "external": 3389692,
+            "arrayBuffers": 1536225
+          }
+        }
+      ],
+      "picoRssBytes": 40996864
+    },
+    {
+      "caso": "idat_extra_8m",
+      "bytesEntrada": 8220,
+      "resultado": "decodificado",
+      "ancho": 1,
+      "alto": 1,
+      "bytesPixeles": 4,
+      "bytesPerfil": 0,
+      "importMs": 26.0152,
+      "antes": {
+        "rss": 48246784,
+        "heapUsed": 5864168,
+        "external": 10505247,
+        "arrayBuffers": 8651820
+      },
+      "muestras": [
+        {
+          "cpuMs": 78,
+          "paredMs": 49.15679999999999,
+          "memoria": {
+            "rss": 57454592,
+            "heapUsed": 5516240,
+            "external": 35727551,
+            "arrayBuffers": 25452708
+          }
+        },
+        {
+          "cpuMs": 47,
+          "paredMs": 40.47119999999998,
+          "memoria": {
+            "rss": 65556480,
+            "heapUsed": 5143296,
+            "external": 35727511,
+            "arrayBuffers": 33874044
+          }
+        },
+        {
+          "cpuMs": 94,
+          "paredMs": 51.013000000000005,
+          "memoria": {
+            "rss": 81743872,
+            "heapUsed": 5233400,
+            "external": 52537499,
+            "arrayBuffers": 50684032
+          }
+        }
+      ],
+      "picoRssBytes": 90681344
+    },
+    {
+      "caso": "iccp_8m",
+      "bytesEntrada": 8246,
+      "resultado": "decodificado",
+      "ancho": 1,
+      "alto": 1,
+      "bytesPixeles": 4,
+      "bytesPerfil": 8388608,
+      "importMs": 24.388199999999998,
+      "antes": {
+        "rss": 48386048,
+        "heapUsed": 5890160,
+        "external": 10548953,
+        "arrayBuffers": 8695526
+      },
+      "muestras": [
+        {
+          "cpuMs": 79,
+          "paredMs": 78.4038,
+          "memoria": {
+            "rss": 57896960,
+            "heapUsed": 5501256,
+            "external": 27674822,
+            "arrayBuffers": 25821355
+          }
+        },
+        {
+          "cpuMs": 61,
+          "paredMs": 38.4606,
+          "memoria": {
+            "rss": 70709248,
+            "heapUsed": 5591504,
+            "external": 57035238,
+            "arrayBuffers": 42590696
+          }
+        },
+        {
+          "cpuMs": 32,
+          "paredMs": 23.12979999999999,
+          "memoria": {
+            "rss": 57192448,
+            "heapUsed": 5251800,
+            "external": 27674782,
+            "arrayBuffers": 25821315
+          }
+        }
+      ],
+      "picoRssBytes": 83451904
+    },
+    {
+      "caso": "apng_2",
+      "bytesEntrada": 191,
+      "resultado": "decodificado",
+      "ancho": 1,
+      "alto": 1,
+      "bytesPixeles": 4,
+      "bytesPerfil": 0,
+      "importMs": 25.569500000000005,
+      "antes": {
+        "rss": 39743488,
+        "heapUsed": 5747784,
+        "external": 2228259,
+        "arrayBuffers": 374832
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 1.1522000000000006,
+          "memoria": {
+            "rss": 40075264,
+            "heapUsed": 5806064,
+            "external": 2654326,
+            "arrayBuffers": 800859
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.27669999999999817,
+          "memoria": {
+            "rss": 40534016,
+            "heapUsed": 5825552,
+            "external": 3080337,
+            "arrayBuffers": 1226870
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.2265999999999977,
+          "memoria": {
+            "rss": 40927232,
+            "heapUsed": 5834952,
+            "external": 3506348,
+            "arrayBuffers": 1652881
+          }
+        }
+      ],
+      "picoRssBytes": 40927232
+    },
+    {
+      "caso": "dimension_cero",
+      "bytesEntrada": 66,
+      "resultado": "decodificado",
+      "ancho": 0,
+      "alto": 1,
+      "bytesPixeles": 0,
+      "bytesPerfil": 0,
+      "importMs": 24.678800000000003,
+      "antes": {
+        "rss": 39579648,
+        "heapUsed": 5548832,
+        "external": 2091390,
+        "arrayBuffers": 237963
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 1.3719999999999999,
+          "memoria": {
+            "rss": 39821312,
+            "heapUsed": 5605912,
+            "external": 2255301,
+            "arrayBuffers": 401834
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.14049999999999585,
+          "memoria": {
+            "rss": 39960576,
+            "heapUsed": 5614968,
+            "external": 2419156,
+            "arrayBuffers": 565689
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.15489999999999782,
+          "memoria": {
+            "rss": 40128512,
+            "heapUsed": 5631648,
+            "external": 2583011,
+            "arrayBuffers": 729544
+          }
+        }
+      ],
+      "picoRssBytes": 40128512
+    },
+    {
+      "caso": "dimension_2049",
+      "bytesEntrada": 87,
+      "resultado": "decodificado",
+      "ancho": 2049,
+      "alto": 1,
+      "bytesPixeles": 8196,
+      "bytesPerfil": 0,
+      "importMs": 25.868100000000005,
+      "antes": {
+        "rss": 39583744,
+        "heapUsed": 5604480,
+        "external": 2124679,
+        "arrayBuffers": 271252
+      },
+      "muestras": [
+        {
+          "cpuMs": 0,
+          "paredMs": 2.328700000000005,
+          "memoria": {
+            "rss": 40124416,
+            "heapUsed": 5685008,
+            "external": 2592003,
+            "arrayBuffers": 738536
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.7869000000000028,
+          "memoria": {
+            "rss": 40673280,
+            "heapUsed": 5706568,
+            "external": 3059271,
+            "arrayBuffers": 1205804
+          }
+        },
+        {
+          "cpuMs": 0,
+          "paredMs": 0.4554000000000116,
+          "memoria": {
+            "rss": 41046016,
+            "heapUsed": 5720080,
+            "external": 3526539,
+            "arrayBuffers": 1673072
+          }
+        }
+      ],
+      "picoRssBytes": 41046016
+    }
+  ]
+}
