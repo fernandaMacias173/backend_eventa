@@ -1,5 +1,5 @@
 // Núcleo local: resolverClave es una dependencia de servidor, nunca del cliente.
-// Falta conectar y verificar la rotación de certificados oficiales de Firebase.
+// claves_firebase.mjs conecta la fuente pública JWK fija; no hay claves del cliente.
 export class ErrorHttp extends Error {
   constructor(estado) { super('Solicitud rechazada'); this.estado = estado; }
 }
@@ -38,6 +38,8 @@ export function crearVerificador({ proyecto, resolverClave, ahora = () => Date.n
           clave.algorithm.hash.name !== 'SHA-256' || clave.algorithm.modulusLength < 2048 ||
           !await crypto.subtle.verify('RSASSA-PKCS1-v1_5', clave, bytesBase64url(partes[2]),
             new TextEncoder().encode(`${partes[0]}.${partes[1]}`))) throw new ErrorHttp(401);
+      // La consulta de claves puede tardar: no aceptar un token expirado al volver.
+      if (datos.exp <= ahora()) throw new ErrorHttp(401);
       return datos;
     } catch (error) {
       if (error instanceof ErrorHttp) throw error;
