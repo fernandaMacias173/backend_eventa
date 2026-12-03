@@ -38,7 +38,7 @@ export function crearLecturaCloudinary({ cloudName, apiKey, apiSecret, solicitar
         timestamp: String(timestamp), type: 'authenticated' };
       const query = new URLSearchParams({ ...campos, api_key: apiKey, signature: await firmar(campos, apiSecret) });
       const respuesta = await solicitar(`https://api.cloudinary.com/v1_1/${cloudName}/image/download?${query}`, {
-        redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
+        redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(10000),
         headers: { Accept: 'image/png', 'Cache-Control': 'no-store' },
       });
       if (respuesta.status !== 200 || respuesta.redirected ||
@@ -71,7 +71,7 @@ export function crearSubidaCloudinary({ cloudName, apiKey, apiSecret, preset, so
       formulario.set('api_key', apiKey);
       formulario.set('signature', await firmar(campos, apiSecret));
       const respuesta = await solicitar(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-        method: 'POST', body: formulario, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
+        method: 'POST', body: formulario, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(10000),
       });
       if (respuesta.status !== 200 || respuesta.redirected ||
           !/^application\/json(?:;|$)/i.test(respuesta.headers.get('Content-Type') ?? '')) {

@@ -42,7 +42,7 @@ export function crearConsultaEstado({ proyecto, solicitar = fetch }) {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new ErrorHttp(403);
     const url = `https://firestore.googleapis.com/v1/projects/${proyecto}/databases/(default)/documents/Negocios/${uid}`;
     const respuesta = await solicitar(url, {
-      headers: { Authorization: `Bearer ${token}` }, redirect: 'error', cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` }, redirect: 'manual', cache: 'no-store',
       signal: AbortSignal.timeout(5000),
     });
     if ([401, 403, 404].includes(respuesta.status)) throw new ErrorHttp(403);

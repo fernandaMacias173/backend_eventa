@@ -147,7 +147,7 @@ test('consulta Firestore: URL exacta propia, token de usuario, redirect error y 
   const consulta = crearConsultaEstado({ proyecto: 'demo-eventaflex', solicitar: async (url, opciones) => {
     assert.equal(url, 'https://firestore.googleapis.com/v1/projects/demo-eventaflex/databases/(default)/documents/Negocios/negocioA');
     assert.equal(opciones.headers.Authorization, `Bearer ${token}`);
-    assert.equal(opciones.redirect, 'error');
+    assert.equal(opciones.redirect, 'manual');
     assert.equal(opciones.cache, 'no-store');
     return Response.json({ fields: { estado: { stringValue: 'activo' } } });
   } });

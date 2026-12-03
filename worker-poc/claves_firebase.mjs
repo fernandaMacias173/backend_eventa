@@ -18,7 +18,7 @@ export function crearResolverFirebase({ solicitar = fetch, ahora = Date.now } = 
     ultimoIntento = ahora();
     pendiente = Promise.resolve().then(async () => {
       try {
-        const r = await solicitar(FUENTE, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        const r = await solicitar(FUENTE, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(5000) });
         if (r.status !== 200 || r.redirected || !/^application\/json(?:;|$)/i.test(r.headers.get('Content-Type') ?? '')) throw new ErrorHttp(503);
         const cuerpo = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(await r.arrayBuffer())));
         if (!Array.isArray(cuerpo.keys) || !cuerpo.keys.length || cuerpo.keys.length > 10) throw new ErrorHttp(503);

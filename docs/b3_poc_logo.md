@@ -1,244 +1,85 @@
-# B3 — POC local del logo; viabilidad pendiente
+﻿# B3 â€” POC local del logo privado; estado real de HEAD
 
-Fecha de consulta: 2026-12-02. Contrato: DERCAS v2.4, 16, 18, 20–24,
-22.1–22.2 y AGENTS 8.3/9/11. No habilita imágenes en Flutter ni termina B3.
+Rama `feature/B3-poc-logo-privado`, PR #2 (Draft). Fecha de verificaciÃ³n local: 2026-12-03.
+Contrato: **DERCAS v2.4** 8.3 B3, 16, 18, 20â€“24, 22.1â€“22.2, 23, 24; `AGENTS.md` 4/5/7/8.3 B3/8.6/9/10/11; `wrangler.json`; **sin inventar**.
+**B3 como tarea completa NO estÃ¡ cerrada; el despliegue real en Cloudflare queda pendiente.** No habilita imÃ¡genes en Flutter. Sin B4. Sin commit/push automÃ¡tico ni despliegue.
 
-## Alcance implementado
+## Estado real verificado en HEAD (no confiar en textos antiguos)
 
-- Núcleo Web Crypto RS256 con validación de algoritmo, clave pública RSA de al
-  menos 2048 bits/SHA-256, firma, `kid`, `aud`, `iss`, `exp`, `iat`, `auth_time`,
-  `sub` y `nbf` si existe. Revalida expiración tras resolver claves. Nunca confía en URLs/claves del JWT. Sin modo de omitir
-  firma para emulador. Las pruebas generan claves sintéticas efímeras en memoria.
-- Aislamiento por uid y rechazo de `admin: true`, incluso uid coincidente.
-  Comprueba `estado == activo` en cada petición, sin caché de estado.
-- Adaptador **solo de lectura** de `Negocios/{uid}` por API oficial de Firestore,
-  con ID token del dueño: conserva las reglas, no usa cuenta de servicio/OAuth
-  administrativo. Es un detalle interno del Worker permitido, no una API general.
-  Las pruebas de este adaptador usan respuestas simuladas, no Google real.
-- Contrato de lectura local: dependencia de servidor entrega `Uint8Array`, no
-  URL ni `Response`. Se copian únicamente bytes y cabeceras propias: `private,
-  no-store`, `Vary: Authorization` y `nosniff`, sin Location ni CORS público.
-  Los bytes de las pruebas son simulados: **no acreditan PNG ni Cloudinary real**.
-- Lectura acotada de cuerpos con límite decimal **500000**, incluso sin
-  Content-Length o con longitud declarada menor; cancela el stream al exceder.
-  Tipo incorrecto/Content-Encoding se rechaza. Error genérico sin datos sensibles.
-- PUT HTTP **siempre cerrado**: 501 para cualquier supuesto PNG dentro del límite,
-  413 para exceso y 415 para MIME/encoding inválido. El nuevo adaptador aislado de
-  subida no está conectado al handler; exige validador PNG de servidor obligatorio,
-  verificador del token y consulta de estado. Solo se ejecutó con dobles, sin
-  guardar archivos ni escribir `logoPath` ni intentar subir a Cloudinary real.
-- Sin entrypoint por defecto ni configuración Wrangler. El handler se ejecuta
-  en memoria en Node 22 mediante las primitivas compatibles, no un servidor Node.
-  No se modificaron reglas, colecciones o índices. Se añadió fast-png solo como
-  devDependency para evaluación local autorizada; no al handler de producción.
+- **Entrypoint real:** `worker/index.mjs` exporta `crearWorker()` (Worker Cloudflare Free). **`wrangler.json` existe** (`main: worker/index.mjs`, `compatibility_date 2026-12-02`, bindings `FIREBASE_PROJECT_ID`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_UPLOAD_PRESET`, `ORIGEN_PUBLICO`, `ORIGENES_WEB`; **sin secretos**; secretos `CLOUDINARY_API_KEY`/`CLOUDINARY_API_SECRET` se configuran fuera del repo). `wrangler` **4.170.0**; `workerd` local. (Distinto de `firebase-tools`.)
+- **`PUT` de logo ABIERTO** (no 501), solo para dueÃ±o no admin activo + `image/png` + sin `Content-Encoding` + con prefiltro + Cloudinary `authenticated`; **no** pÃºblico. **CatÃ¡logo/portafolio/JPEG NO**; `logoPath` canÃ³nico sin tokens; **no** `logoUrl`/`fotoUrl`.
+- **Origen pendiente:** `ORIGEN_PUBLICO` real no se inventa; `poc.invalid`/`worker.invalid` son solo tests; **no** se cambia DERCAS 22.2 ni B2 sin aprobaciÃ³n + `firestore.rules`/`logoPath`.
+- **Pruebas verdes:** `npm run test:b3` **93/93**; `npm run test:worker-local` **2/2**; `npm test` (B6, **JDK 21**, `demo-eventaflex`) **21/21**. **Sin red externa ni secretos reales** (`outboundService`, `solicitar` fake, claves sintÃ©ticas efÃ­meras; `wrangler deploy --dry-run`).
 
-## Propuesta de rutas, todavía no contrato de integración
+## Prefiltro ligero PNG â€” DERCAS Â§22.2 (implementado)
 
-Origen **pendiente**: no introducir dominio ficticio en DERCAS ni validadores B2.
-Propuesta relativa para revisión:
+`worker-poc/prefiltro_png.mjs` â†’ `prefiltroPng(bytes)`, invocado en `worker-poc/logo.mjs` `PUT` (tras token/Firebase/`estado=='activo'`/`!admin`, `image/png`, sin `Content-Encoding`, `leerLimitado` â‰¤ `LIMITE_LOGO=500000`) **antes** de subir a Cloudinary; y reaplicado en `crearLecturaCloudinary`.
 
-| Operación | Ruta | Estado de esta POC |
-|---|---|---|
-| GET | `/negocios/{uid}/logo/logo.png` | Funciona solo con dependencia simulada |
-| PUT | misma ruta; cuerpo binario `image/png` | Cerrada: 501/413/415 |
+**Exactamente DERCAS 22.2 + estricto, sin descomprimir:**
+- **firma PNG de 8 bytes** obligatoria; **chunk `IHDR`** (longitud `13`, tipo `0x49484452`, CRC `IHDR`); big-endian `uint32` `ancho`/`alto`;
+- **tamaÃ±o total â‰¤ 500 000 bytes** (`500000` aceptado, `500001` rechazado; tambiÃ©n `leerLimitado` + `Content-Length` temprano + cancela stream);
+- **dimensiones 1Ã—1 â€¦ 256Ã—256 px por lado** (`1`, `256` aceptados; `0`, `257`, `0xffffffff` rechazados; no exige cuadrado ni RGBA8);
+- **sin descomprimir/inflar** (`DataView` sobre 33 bytes; no examina `IDAT`/`iCCP`; no certifica integridad ni expansiÃ³n; APNG/metadatos/IDAT corrupto/IEND cola pasan prefiltro â†’ **Cloudinary valida/procesa final `authenticated`**);
+- **no SVG; no URLs arbitrarias del cliente**;
+- mÃ¡s estricto sin rechazar PNG vÃ¡lido: profundidad/color vÃ¡lidos, `compression=0`, `filter=0`, `entrelazadoâˆˆ{0,1}`.
+**No habilita catÃ¡logo/portafolio** (DERCAS 22.2). El prefiltro **no** certifica que Cloudinary produzca imagen vÃ¡lida. `docs/b3` antiguo "validador pendiente/ PUT 501" **desactualizado**.
 
-Authorization: Bearer ID_TOKEN en cabecera, nunca query. Se rechaza query completa,
-extensiones distintas, rutas codificadas y métodos no previstos. `public_id`
-derivado exclusivamente por servidor: `negocios/{uid}/logo/logo`, sin extensión;
-tipo obligatorio futuro `authenticated`. No se aceptan URL, public_id ni preset
-enviados por cliente. No hay catálogo, JPEG, portafolio, DELETE ni B4 en esta etapa.
+**Pruebas del prefiltro:** `tests/worker_logo.test.mjs` + **`tests/prefiltro_png.test.mjs`** (contrato mÃ­nimo + fronteras `1`/`256`/`500000`/`500001` + no descomprimir + no integridad/expansiÃ³n + no SVG + no muta entrada). Registrado en `test:b3`.
 
-El origen `poc.invalid` del test es solo una URL para construir Request en memoria;
-no es propuesta de dominio ni valor válido para `logoPath`.
-El subconjunto uid `[A-Za-z0-9_-]{1,128}` es una restricción conservadora de la POC;
-validar compatibilidad con los uid reales del proyecto antes de fijar contrato.
+## Canal de imÃ¡genes / Cloudinary (autenticado, solo servidor)
 
-## Bloqueos exactos y decisiones para continuar
+- `worker-poc/logo.mjs` `crearConsultaEstado`: **API oficial Firestore REST con ID token del dueÃ±o**; no OAuth admin/no cuenta de servicio/no bypass reglas; `estado=='activo'`; `!admin`; uid == path; token `Authorization: Bearer`.
+- `worker-poc/cloudinary.mjs` `crearSubidaCloudinary`: subida **interna servidor** `image/upload`, `type=authenticated`, `allowed_formats=png`, `invalidate`, `overwrite`, `public_id` `negocios/{uid}/logo/logo`, preset **servidor** (no del cliente; no unsigned), firma **SHA-256 hex** de campos ordenados + `apiSecret`, `api_key`; snapshot â‰¤500000; `prefiltroPng`; valida metadata mÃ­nima (`public_id`, `type`, `resource_type`, `format`, `bytes`, `width`,`height`); no reenvÃ­a URL/firma; no escribe Firestore; **no transacciÃ³n atÃ³mica** (B4 separado).
+- `crearLecturaCloudinary`: **Download API firmado** `image/authenticated`, `public_id` propio, `format=png`, `expires_at`, `timestamp`, `type=authenticated`, firma SHA-256 + `api_key`; `redirect` controlado; `Content-Type image/png`; `leerLimitado` â‰¤500000; `prefiltroPng`; bytes ao cliente; **no URL Cloudinary/firmada**; `Cache-Control: private, no-store`; `nosniff`.
+- **GET** devuelve **bytes** `Uint8Array`; `private,no-store`; `nosniff`; sin `Location`. CORS allowlist; no wildcard. `Cache-Control` privado.
+- `logoPath` = URL canÃ³nica del Worker `origenPublico + /negocios/{uid}/logo/logo.png`, **sin tokens**; **origen real pendiente**.
 
-1. **Validador PNG de producción bloqueado tras evaluación local negativa**. MIME, extensión, ocho bytes de
-   firma o CRC de chunks no demuestran que IDAT/DEFLATE y filtros reconstruyan una
-   imagen válida. Un archivo de 500000 bytes puede expandirse enormemente. No
-   se improvisó un parser ni se enviaron datos sin validar para que Cloudinary
-   los validase después. fast-png 8.0.0 se instaló con autorización para evaluar:
-   con CRC=true acepta ancho cero/IDAT extra y expande iCCP sin cota API. No es
-   validador apto directo. Ver métricas y propuestas en decodificador_png.md.
-2. **Resolución JWK implementada, token real pendiente**. Ver apartado nuevo de
-   fuentes y caché. No hay clave pública fija, parser X.509 casero ni URL del JWT.
-   Solo se verificó con claves sintéticas y fetch simulado; no afirmar verificación
-   Firebase end-to-end ni detección de revocación/deshabilitación de Auth.
-3. **Adaptadores Cloudinary implementados, cuenta no conectada**. Cloud Name y nombre del preset comunicados no
-   acreditan modo signed, `authenticated` ni acceso Free. Debe revisarse en consola
-   sin publicar secretos: preset signed o ausencia de preset, sin transformaciones
-   o cambios de formato inesperados, sin exposición pública y namespace derivado.
-   Un preset unsigned existente no cumple y no debe usarse desde Flutter.
-   No se consultó la cuenta ni se subieron archivos. Firma de subida/descarga
-   exclusivamente servidor y rechazo de redirects están probados con red fake;
-   falta verificarlos contra la cuenta con autorización separada. No se reenvían
-   URL firmada, headers o errores de Cloudinary.
-4. **Cuotas y CPU no verificadas en nube**. Node no mide los 10 ms de Workers.
-   Hay que medir combinación de JWT, lectura Firestore, decodificación y firma
-   con casos máximos/fríos/calientes/adversarios en Worker Free autorizado.
-   Si no alcanza, detener; no activar pago, R2 ni rebajar validación.
-5. **Origen y B2 pendientes**. Fijar origen real y rutas con el orquestador,
-   actualizar DERCAS 22.2 y después validadores B2 y sus pruebas. Las reglas
-   actuales todavía validan rutas del contrato anterior: no guardar URL del Worker
-   ni activar Flutter mientras tanto. No se modifican ahora con origen ficticio.
-6. **B4 no implementado**. No se crea `Eliminaciones` ni se afirma bloqueo durable
-   de borrado/subidas en vuelo. PUT cerrado no tiene esta carrera; resolver antes
-   de integrar borrado. Tampoco se presenta suspensión y subida como atómicas.
+## `redirect` en `workerd`/Cloudflare â€” corregido
 
-## Secretos y permisos futuros, solo tras aprobación
+**`redirect: 'error'` NÃƒO Ã© suportado** neste `workerd`/Cloudflare (`TypeError: Invalid redirect value, must be one of "follow" or "manual"... use "manual" and check the response status code`); falhava antes de `outboundService`, Worker `catch`â†’`503`.
 
-- No pegar secretos en chat, Git, documentación o logs. Configurarlos por canal
-  privado como secretos del Worker. `.dev.vars`, `.dev.vars.*` y `.wrangler/`
-  quedan ignorados. No se leyó ningún archivo de secretos ni variables privadas.
-- Futuro adaptador Cloudinary necesitará API key/API secret de servidor con
-  privilegios mínimos disponibles; no basta Cloud Name/preset. El proyecto Firebase
-  es configuración del servidor. Este adaptador de estado no necesita cuenta de
-  servicio. Cloudflare requiere alta Free y permisos de despliegue por separado;
-  ningún token Cloudflare irá al runtime ni repositorio.
-- Valores recibidos no secretos: Cloud Name `gfbufvrk` y Upload Preset
-  `eventaflex_preset`. Modo/configuración no verificados. No se usan en pruebas ni
-  configuración desplegable; el adaptador de subida deliberadamente no usa preset.
-- Evaluación local de fast-png autorizada y ejecutada, resultado negativo para
-  producción. Aún falta aprobar cotas/validador seguro y origen; revisar JWK.
-  Después autorización separada para pruebas nube con datos exclusivamente
-  sintéticos y presupuesto cero, configuración privada y eventual despliegue.
-  No agotar cuotas deliberadamente: simular fallos localmente y acordar una prueba
-  controlada/evidencia del proveedor antes de cualquier carga.
+**`redirect: 'manual'`** em `worker-poc/claves_firebase.mjs`, `worker-poc/logo.mjs`, `worker-poc/cloudinary.mjs`, **mantendo a rejeiÃ§Ã£o de redirect** (`respuesta.redirected`, `status !== 200`, `!respuesta.ok`, `r.status !== 200`); **`3xx` continua rechazado.** NÃ£o relaxa seguranÃ§a. Testes em memÃ³ria passam porque `solicitar` falso; **`workerd` local** Ã© runtime real. `tests/worker_runtime.test.mjs` **nÃ£o editado**. (Ver `tests/diagnosticar_runtime.mjs`.) NÃ£o toca produÃ§Ã£o Cloudflare.
 
-## Fuentes oficiales consultadas y límites
+## AutenticaÃ§Ã£o Firebase (JWT RS256) â€” implementada local
 
-- [Cloudinary pricing](https://cloudinary.com/pricing): Image and Video APIs Free,
-  no credit card required, 25 créditos mensuales compartidos. Un crédito equivale
-  a 1000 transformaciones **o** 1 GB de almacenamiento **o** 1 GB de transferencia
-  de imagen; no son 25 GB más transformaciones ilimitadas. Esto no prueba alta de
-  la cuenta concreta ni comportamiento al agotamiento.
-- [Media access methods](https://cloudinary.com/documentation/control_access_to_media):
-  `private` no basta (derivados públicos por defecto); `authenticated` exige firma
-  en originales y derivados. Las firmas no deben salir del servidor; cualquiera
-  que conozca una URL firmada puede compartirla. Token/cookie access premium no se
-  usa. En authenticated los derivados requieren generación eager: no inventar
-  transformaciones on-the-fly. No se verificó disponibilidad en esta cuenta Free.
-- [Workers limits](https://developers.cloudflare.com/workers/platform/limits/):
-  Free 100000 solicitudes/día, 10 ms CPU, 128 MB/isolate, 50 subrequests. CPU no
-  incluye espera de red; auth/parsing pesado puede superar Free. Límite CPU 1102,
-  solicitudes diarias 1027. Usar rutas **fail closed**, nunca bypass al origen.
-- [Web Crypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/):
-  primitivas RSA/SHA-256 nativas soportadas. No equivale a validación de un formato
-  de imagen, JWT completo o importación X.509 sin código adicional.
-- [Firebase verify ID tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens):
-  RS256, kid de fuente oficial, claims y caché max-age; verificar firma no implica
-  automáticamente comprobar revocación. Esta POC no usa tokens reales.
-- [Firestore REST](https://firebase.google.com/docs/firestore/use-rest-api):
-  un ID token Firebase conserva reglas; OAuth administrativo las omite.
+`worker-poc/token.mjs` + `worker-poc/claves_firebase.mjs`: **RS256**, chave pÃºblica RSA 2048â€“4096/SHA-256, `kid`, `aud`, `iss`, `exp`, `iat`, `auth_time`, `sub`, `nbf`, sem `crit/jku/jwk/x5u`, revalida `exp`. **JWK fonte fixa** `https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`, cache `max-age`-`Age` â‰¤1h, `no-store/no-cache`, duplicados invÃ¡lidos, rotaÃ§Ã£o, backoff, sem stale, `kid` invÃ¡lido â†’ 401, falha â†’ 503. **Token real end-to-end nÃ£o verificado**; synthetic testes.
 
-Alta Free sin tarjeta y privacidad/agotamiento efectivamente observados en las
-cuentas siguen **no verificados**, aunque la documentación anuncie esos planes.
-No se accedió a producción ni se hicieron cambios externos.
+## Contrato de rota (HEAD)
 
-## Reproducir localmente
+- `GET`/`PUT` `/negocios/{uid}/logo/logo.png`; `uid` `[A-Za-z0-9_-]{1,128}`; `Origin` allowlist; no query/hash; no `%`/`\`. `PUT` `image/png`; no `Content-Encoding`. `public_id` `negocios/{uid}/logo/logo`. `OPTIONS` CORS. **NÃ£o** catÃ¡logo/portafolio/JPEG/DELETE/B4.
+- `logoPath` `origenPublico/.../logo.png`.
 
-Desde `BACK`:
+## `docs` relacionados
+
+`docs/reglas_firestore.md` (B2; `logoPath` B2 pendiente atÃ© origen+B2 aprovados; nÃ£o editado por B3 doc), `docs/decodificador_png.md`, `docs/preparacion_worker.md`, `docs/resultados_png_node.json`.
+
+## HistÃ³rico: avaliaÃ§Ã£o `fast-png` (NEGATIVA para validador direto)
+
+`fast-png@8.0.0` **devDependency sÃ³ avaliaÃ§Ã£o local autorizada**, **nÃ£o** no handler de produÃ§Ã£o nem no prefiltro. `npm run evaluar:png`, `scripts/evaluar_png.mjs`, `scripts/png_hijo.mjs`, `tests/png_evaluacion.test.mjs`, `tests/fixtures/png_sintetico.mjs`, `docs/decodificador_png.md`. `CRC=true` mas aceita `ancho0`, IDAT extra 8MiB, iCCP expansÃ£o sem cota API, APNG 1Âº frame, truncados rejeita; CPU Node **nÃ£o** = Workers 10ms; **nÃ£o Ã© validador seguro direto**. **Prefiltro DERCAS Ã© separado e NÃƒO usa fast-png.** PNG vÃ¡lido final = Cloudinary. NÃ£o habilita upload extra.
+
+## NÃ£o verificado (B3 nÃ£o fechado; despliegue real Cloudflare pendente)
+
+**NÃ£o se executou `wrangler deploy`, `firebase deploy`, `wrangler secret put`, `wrangler login`, nuvem, produÃ§Ã£o.** `wrangler deploy --dry-run` sÃ³ bundle local. **Pendente:** **despliegue real Cloudflare**; conta Workers **Free** sem tarjeta; **CPU 10 ms/memÃ³ria 128 MB/isolate; quotas/subrequests; comportamento ao esgotar** (nÃ£o medido em nuvem); Cloudinary conta **`authenticated`** real; preset signed/unsigned real; apiKey/secret reais (secretos Worker, privilÃ©gios mÃ­nimos, nunca chat/Flutter/Git/logs); **token Firebase real**; Firestore real; **privacidade originais/derivados**; `eventaflex` produÃ§Ã£o; **origen HTTPS real + B2 + DERCAS 22.2 + `logoPath`**; **catÃ¡logo/portafolio JPEG**; **B4**; regras Firestore B2 intactas. **NÃ£o** declarar viÃ¡vel o que sÃ³ passou com dobles/fakes. `console.log('ENV', keys)` prÃ©-existente no Worker (sÃ³ **nomes** `env`, sem valores; nÃ£o secreto; fora de alcance B3-doc).
+
+## Secretos
+
+`.dev.vars`, `.dev.vars.*`, `.wrangler/`, `.firebase/`, `.env`, `google-services.json`, `*-firebase-adminsdk-*`, `*.pem`, `*.key`, `*.jks`, `*.keystore`, `key.properties`, `local.properties`, `opencode.json(c)` ignorados. **Nenhum segredo** no repo/doc/logs. Cloud Name/preset nÃ£o autorizam. `.wrangler/dry-run` ignorado, nÃ£o versionado.
+
+## Reproduzir localmente (PowerShell `BACK`, um comando por vez, sin `&&`, no deploy, no segredos)
 
 ```powershell
-npm run test:b3
-npm run evaluar:png
+npm ci --ignore-scripts
+npm run worker:dry-run          # wrangler deploy --dry-run; NÃƒO despliega; nÃ£o precisa credenciais; sem rede externa para passar
+npm run test:b3                 # 93/93
+npm run test:worker-local       # 2/2 (workerd; outboundService simula; precisa .wrangler/dry-run; sem rede externa/segredos)
+node tests/diagnosticar_runtime.mjs
+npm run evaluar:png             # histÃ³rico fast-png; NÃƒO gate prefiltro
 $env:JAVA_HOME='C:\Program Files\Java\jdk-21.0.12'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
-npm test
+npm test                        # B6 21/21; demo-eventaflex; no produÃ§Ã£o; JDK21
+git diff --check
 ```
 
-Usar la ruta de JDK 21 realmente instalada. El Java predeterminado aquí es 8,
-insuficiente para el emulador vigente; el ajuste anterior es solo del proceso.
-`npm test` ejecuta exclusivamente proyecto `demo-eventaflex`, sin producción.
-No instalar paquetes para reproducir si `node_modules` ya está disponible; si no,
-consultar antes de instalar. Las pruebas B3 no necesitan credenciales ni red.
+## Entrega Git (AGENTS Â§10)
 
-Resultado actual: 76 pruebas B3 locales en verde y 21 pruebas Firestore
-contra emulador en verde; JSON y sintaxis de módulos válidos. Es evidencia local,
-**no** evidencia de viabilidad del sistema de imágenes en nube. La entrega Git
-de esta etapa parcial (commit, push y PR) no implica despliegue, viabilidad en nube
-ni habilitación del logo. No hay cambios de frontend ni documentos raíz en esta entrega.
-
-## Ampliación local sobre PR2, entrega Git parcial
-
-### Fuente de claves y semántica de confianza
-
-`worker-poc/claves_firebase.mjs` usa exclusivamente:
-`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`.
-Es metadata pública del firmante **securetoken@system.gserviceaccount.com**, no
-claves de una cuenta del proyecto ni consulta a datos de producción. Se inspeccionó
-el JSON público oficial como fuente primaria (RSA/RS256/use sig); no se descargó
-un token real ni se utilizó ninguna clave recibida como fixture o pin permanente.
-
-[Firebase verify](https://firebase.google.com/docs/auth/admin/verify-id-tokens)
-identifica ese mismo firmante en su endpoint X.509 y exige emisor
-`https://securetoken.google.com/{projectId}` y audiencia exacta del proyecto.
-[Google API Gateway Firebase](https://docs.cloud.google.com/api-gateway/docs/authenticating-users-firebase)
-documenta ese vínculo emisor/audiencia/firmante X.509. El resolver usa su
-representación JWK pública en vez de convertir X.509 en JavaScript. No se adoptan
-los certificados OAuth de `accounts.google.com`, ni issuer/service account
-arbitrarios, ni se sigue `jku`, `jwk` o `x5u` de un JWT. **La página Firebase
-documenta X.509, no debe citarse como si publicara la URL JWK literal.**
-
-Se importan únicamente n/e públicos RSA 2048–4096, RS256 y exponente 65537, con
-máximo 10 claves, JSON 65536 bytes, kids únicos. Cache-Control max-age menos Age,
-máximo local 1 hora; no-cache/no-store/valores ausentes, duplicados o inválidos no
-retienen claves vigentes. Al expirar no se sirve stale ante errores. Fetch
-concurrentes se agrupan; kid desconocido permite refresco con cooldown de 30 s
-global por resolver, sin Map creciente de kids atacantes. La rotación puede
-rechazar temporalmente una clave nueva hasta 30 s. Fallos de red/schema tienen
-backoff de 30 s y respuesta genérica 503 (kid inválido/ausente 401).
-Estas cotas son decisiones técnicas locales, no cambios al diccionario.
-
-### Firmas Cloudinary y bytes
-
-`worker-poc/cloudinary.mjs` no exporta generador de URLs HTTP para Flutter.
-Lectura: SHA-256 de `public_id + '.png' + apiSecret`, base64url y primeros ocho
-caracteres, URL interna `image/authenticated/s--firma--/public_id.png` sin versión
-ni transformaciones. Fuente exacta:
-[Generating delivery URL signatures](https://cloudinary.com/documentation/delivery_url_signatures).
-La firma cubre la cadena final tras el componente de firma; aquí no hay versión.
-Solo permite namespace de logo previsto. Fetch con redirect error/no-store y
-timeout, exige 200/image/png, lee stream hasta 500000 bytes incluso sin longitud,
-cancela exceso y devuelve solo Uint8Array; jamás URL/Location/headers proveedor.
-Esto no es decodificación PNG ni prueba de la privacidad de originales/derivados.
-
-Subida aislada: autentica dueño no admin activo; copia snapshot <=500000 bytes;
-exige `validarPng` de servidor (sin valor por defecto ni flag bypass) que devuelva
-exactamente true antes de invocar proveedor. No se incluye implementación real,
-por lo tanto **no es ensamblaje de producción**. Los dobles true del test no son
-validadores seguros. Firma SHA-256 hexadecimal de campos ordenados name=value
-unidos con &, más apiSecret. Fuente:
-[Generating authentication signatures](https://cloudinary.com/documentation/authentication_signatures).
-Campos fijos firmados: allowed_formats=png, invalidate=true, overwrite=true,
-public_id derivado, timestamp y type=authenticated. api_key/file no se firman
-según documentación. No se permite preset del cliente ni usar el preset desconocido.
-Solo POST interno al endpoint oficial image/upload; valida metadata mínima
-devuelta, elimina cualquier URL/firma del resultado y no escribe Firestore.
-Un error tras subir puede dejar imagen en proveedor; no se afirma transacción
-atómica ni limpieza B4. Suspensión se comprueba por operación, no es atómica con
-la llamada a Cloudinary. Resolver carreras/reintentos antes de integrar B4.
-
-### Decodificador y mínimo necesario para continuar
-
-Evaluación local autorizada y ejecutada: [decodificador_png.md](decodificador_png.md).
-fast-png directo no pasa criterios de validador seguro, aunque 76 pruebas de
-caracterización/regresión estén verdes. No habilitar upload sin cotas verificadas.
-Métricas brutas: resultados_png_node.json. Guía segura: preparacion_worker.md.
-
-El usuario debe confirmar/configurar **en privado**, sin pegar secretos:
-1. Cuenta Workers **Free** y Cloudinary **Image and Video APIs Free**, sin tarjeta;
-   revisar configuración signed/authenticated y presets unsigned existentes.
-2. API secret/key Cloudinary mediante secretos del Worker y privilegios mínimos;
-   proyecto Firebase esperado como configuración de servidor, no cuenta de servicio
-   para consultar estado. No se necesita token Cloudflare dentro del código.
-3. Origen HTTPS real del Worker y ruta aprobada antes de cambiar DERCAS/B2/Flutter.
-4. Aprobación separada de decoder acotado y pruebas de runtime/nube con archivos y
-   usuarios sintéticos. No enviar credenciales al agente ni ejecutar pruebas reales
-   solo por disponer de ellas. No cerrar B3 sin CPU, cuotas y privacidad observadas.
-
-Esta ampliación se entrega en la misma rama y PR2 Draft tras revisión autorizada.
-No cambia reglas ni datos ni tiene entrypoint o despliegue; commit/push y revisión
-Git no implican validación en nube, finalización de B3 ni habilitación del logo.
+**Sem merge.** `git add` concretos (nÃ£o `.wrangler`, nÃ£o segredos), commit espaÃ±ol, `git push origin feature/B3-poc-logo-privado`, atualizaÃ§Ã£o PR #2. **B7 fusionado separado.** B3 nÃ£o fechado; despliegue real pendente.

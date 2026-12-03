@@ -26,7 +26,7 @@ test('JWK fuente fija sin Authorization: importa publica y verifica JWT RS256 si
     solicitar: async (url, opciones) => {
       solicitudes++;
       assert.equal(url, fuente);
-      assert.equal(opciones.redirect, 'error');
+      assert.equal(opciones.redirect, 'manual');
       assert.equal(opciones.cache, 'no-store');
       assert.equal(opciones.headers, undefined);
       return jwks();
@@ -157,7 +157,7 @@ test('Cloudinary lectura: SHA256 determinista solo servidor, bytes y sin token d
     const cadena = 'expires_at=1700000060&format=png&public_id=negocios/negocioA/logo/logo&timestamp=1700000000&type=authenticated';
     assert.equal(enlace.searchParams.get('signature'), createHash('sha256').update(cadena + config.apiSecret).digest('hex'));
     assert.equal(enlace.searchParams.get('type'), 'authenticated');
-    assert.equal(opciones.redirect, 'error'); assert.equal(opciones.cache, 'no-store');
+    assert.equal(opciones.redirect, 'manual'); assert.equal(opciones.cache, 'no-store');
     assert.equal(opciones.headers.Authorization, undefined);
     return new Response(crearFixturePng('valido_1'), { headers: { 'Content-Type': 'image/png' } });
   } });
@@ -213,7 +213,7 @@ test('subida fake firmada: campos exactos, namespace derivado, snapshot y solo r
   const original = crearFixturePng('valido_1');
   const subir = crearSubidaCloudinary({ ...subidaBase, solicitar: async (url, opciones) => {
     assert.equal(url, 'https://api.cloudinary.com/v1_1/cuenta-prueba/image/upload');
-    assert.equal(opciones.redirect, 'error'); assert.equal(opciones.method, 'POST');
+    assert.equal(opciones.redirect, 'manual'); assert.equal(opciones.method, 'POST');
     const form = opciones.body;
     assert.equal(form.get('type'), 'authenticated');
     assert.equal(form.get('public_id'), referencia.publicId);
