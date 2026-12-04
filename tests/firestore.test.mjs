@@ -253,6 +253,23 @@ test('catálogo: descripcion opcional, foto Cloudinary propia, límites y CRUD d
   await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/nuevo')));
   await assertSucceeds(deleteDoc(doc(db('a'), 'Negocios/a/Inventario/nuevo')));
 });
+test('clientes: correo y cédula/RUC opcionales, WhatsApp internacional y límites', async () => {
+  const ref = doc(db('a'), 'Negocios/a/Clientes/c');
+  await assertSucceeds(updateDoc(ref, { correo: 'ana@correo.ec', identificacion: '1312345678',
+    direccionReferencia: 'Barrio Centro' }));
+  await assertSucceeds(updateDoc(ref, { identificacion: '1312345678001' }));
+  await assertSucceeds(updateDoc(ref, { identificacion: '', correo: '' }));
+  for (const cambio of [{ whatsapp: '0991234567' }, { whatsapp: '+59399' }, { identificacion: '123' },
+    { identificacion: 1312345678 }, { correo: 5 }, { correo: 'x'.repeat(101) }, { nombre: '' },
+    { nombre: 'x'.repeat(101) }, { notas: 'x'.repeat(501) }, { direccionReferencia: 'x'.repeat(201) },
+    { cedula: '1312345678' }]) {
+    await assertFails(updateDoc(ref, cambio));
+  }
+  const nuevo = doc(db('a'), 'Negocios/a/Clientes/nuevo');
+  await assertSucceeds(setDoc(nuevo, { ...cliente(), correo: '', identificacion: '' }));
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Clientes/nuevo')));
+  await assertSucceeds(deleteDoc(nuevo));
+});
 test('tipos críticos y rutas Storage de otro negocio son rechazados', async () => {
   const fs = db('a');
   for (const [ruta, cambio] of [['Inventario/i', { precioCentavos: 25.5 }], ['Inventario/i', { control: 'otro' }],

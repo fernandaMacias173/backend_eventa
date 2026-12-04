@@ -85,10 +85,17 @@ service cloud.firestore {
         (!('stockTotal' in d) || (d.stockTotal is int && d.stockTotal >= 0)) &&
         d.descuentosVolumen is list && d.activo is bool && fotoCatalogoValida(d.fotoPath, uid, id);
     }
+    // Clientes (DERCAS 22.1 v2.7): correo e identificacion (cédula/RUC) opcionales.
     function clienteValido(d) {
       return campos(d, ['nombre', 'whatsapp', 'notas', 'categoria', 'totalEventos'],
-          ['direccionReferencia', 'latitud', 'longitud']) &&
-        d.nombre is string && d.whatsapp is string && d.notas is string &&
+          ['direccionReferencia', 'latitud', 'longitud', 'correo', 'identificacion']) &&
+        d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 100 &&
+        d.whatsapp is string && d.whatsapp.matches('\\+[0-9]{8,15}') &&
+        d.notas is string && d.notas.size() <= 500 &&
+        d.get('correo', '') is string && d.get('correo', '').size() <= 100 &&
+        d.get('identificacion', '') is string &&
+        d.get('identificacion', '').matches('([0-9]{10}|[0-9]{13})?') &&
+        d.get('direccionReferencia', '').size() <= 200 &&
         d.categoria in ['nuevo', 'recurrente', 'vip'] &&
         d.totalEventos is int && d.totalEventos >= 0 && ubicacion(d);
     }
