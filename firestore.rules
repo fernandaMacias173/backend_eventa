@@ -64,16 +64,26 @@ service cloud.firestore {
         d.consentimientos.terminos is timestamp && d.consentimientos.privacidad is timestamp &&
         d.consentimientos.responsable is timestamp;
     }
+    // Foto de catálogo (DERCAS v2.6): ruta del Worker o secure_url de Cloudinary
+    // de la cuenta gfbufvrk cuyo archivo empieza por el uid del negocio.
+    function fotoCatalogoValida(p, uid, id) {
+      return p is string && p.size() <= 300 && (p == '' ||
+        p == 'negocios/' + uid + '/catalogo/' + id + '.jpg' ||
+        p.matches('https://res\\.cloudinary\\.com/gfbufvrk/image/upload/(v[0-9]+/)?([A-Za-z0-9_-]+/)*' +
+          uid + '_[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)'));
+    }
     function inventarioValido(d, uid, id) {
       return campos(d, ['nombre', 'categoria', 'precioCentavos', 'reglaCobro', 'control',
-          'descuentosVolumen', 'fotoPath', 'activo'], ['stockTotal']) &&
-        d.nombre is string && d.categoria is string && d.precioCentavos is int &&
+          'descuentosVolumen', 'fotoPath', 'activo'], ['stockTotal', 'descripcion']) &&
+        d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 80 &&
+        d.categoria is string && d.categoria.size() > 0 && d.categoria.size() <= 40 &&
+        d.get('descripcion', '') is string && d.get('descripcion', '').size() <= 300 &&
+        d.precioCentavos is int &&
         d.precioCentavos >= 0 && d.reglaCobro in ['unidad', 'hora', 'paquete'] &&
         d.control in ['stock', 'produccion', 'ninguno'] &&
         (d.control != 'stock' || ('stockTotal' in d && d.stockTotal is int && d.stockTotal >= 0)) &&
         (!('stockTotal' in d) || (d.stockTotal is int && d.stockTotal >= 0)) &&
-        d.descuentosVolumen is list && d.activo is bool && d.fotoPath is string &&
-        (d.fotoPath == '' || d.fotoPath == 'negocios/' + uid + '/catalogo/' + id + '.jpg');
+        d.descuentosVolumen is list && d.activo is bool && fotoCatalogoValida(d.fotoPath, uid, id);
     }
     function clienteValido(d) {
       return campos(d, ['nombre', 'whatsapp', 'notas', 'categoria', 'totalEventos'],

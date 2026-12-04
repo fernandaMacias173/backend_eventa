@@ -235,6 +235,24 @@ test('Soporte: respuesta requiere texto y timestamp; tipos inválidos rechazados
     { estado: 'respondido', respuesta: 'Respuesta', respondidoEn: 'hoy' }]) await assertFails(updateDoc(ref, cambio));
   await assertFails(setDoc(doc(db('a'), 'Soporte/invalido'), { ...soporte(), mensaje: 42 }));
 });
+test('catálogo: descripcion opcional, foto Cloudinary propia, límites y CRUD del dueño', async () => {
+  const ref = doc(db('a'), 'Negocios/a/Inventario/i');
+  const foto = 'https://res.cloudinary.com/gfbufvrk/image/upload/v1/eventaflex/catalogo/a_cat_1.jpg';
+  await assertSucceeds(updateDoc(ref, { descripcion: 'Silla blanca acolchada', fotoPath: foto }));
+  await assertSucceeds(updateDoc(ref, { control: 'ninguno', stockTotal: deleteField() }));
+  await assertSucceeds(updateDoc(ref, { activo: false }));
+  for (const cambio of [{ descripcion: 'x'.repeat(301) }, { descripcion: 5 }, { nombre: '' },
+    { nombre: 'x'.repeat(81) }, { categoria: '' }, { categoria: 'x'.repeat(41) },
+    { fotoPath: 'https://res.cloudinary.com/gfbufvrk/image/upload/v1/b_cat_1.jpg' },
+    { fotoPath: 'https://res.cloudinary.com/otra/image/upload/v1/a_cat_1.jpg' },
+    { fotoPath: 'https://evil.example/a_cat_1.jpg' }]) {
+    await assertFails(updateDoc(ref, cambio));
+  }
+  await assertSucceeds(setDoc(doc(db('a'), 'Negocios/a/Inventario/nuevo'),
+    { ...inventario(), descripcion: '', fotoPath: foto }));
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/nuevo')));
+  await assertSucceeds(deleteDoc(doc(db('a'), 'Negocios/a/Inventario/nuevo')));
+});
 test('tipos críticos y rutas Storage de otro negocio son rechazados', async () => {
   const fs = db('a');
   for (const [ruta, cambio] of [['Inventario/i', { precioCentavos: 25.5 }], ['Inventario/i', { control: 'otro' }],
