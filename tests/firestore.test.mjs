@@ -99,6 +99,36 @@ test('logoPath: acepta vacío o URL HTTPS canónica del Worker; rechaza el resto
     await assertFails(updateDoc(ref, { logoPath: valor }));
   }
 });
+test('logoPath: secure_url de Cloudinary (gfbufvrk) con archivo del propio uid', async () => {
+  const ref = doc(db('a'), 'Negocios/a');
+  for (const valor of [
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1733/eventaflex/logos/a_1733.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/a_1.jpg',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v2/eventaflex/logos/a_x-y.webp']) {
+    await assertSucceeds(updateDoc(ref, { logoPath: valor }));
+  }
+  for (const valor of [
+    'http://res.cloudinary.com/gfbufvrk/image/upload/v1/a_1.png',
+    'https://res.cloudinary.com/otra/image/upload/v1/a_1.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/b_1.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/a_1.png?x=1',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/a_1.svg',
+    'https://res.cloudinary.com/gfbufvrk/raw/upload/v1/a_1.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/' + 'x/'.repeat(150) + 'a_1.png']) {
+    await assertFails(updateDoc(ref, { logoPath: valor }));
+  }
+});
+test('rubro y categorias: opcionales, tipos y límites', async () => {
+  const ref = doc(db('a'), 'Negocios/a');
+  await assertSucceeds(updateDoc(ref, { rubro: 'Repostería y Postres', categorias: ['Tortas', 'Bocaditos'] }));
+  await assertSucceeds(updateDoc(ref, { rubro: '', categorias: [] }));
+  await assertFails(updateDoc(ref, { rubro: 5 }));
+  await assertFails(updateDoc(ref, { rubro: 'x'.repeat(61) }));
+  await assertFails(updateDoc(ref, { categorias: 'Tortas' }));
+  await assertFails(updateDoc(ref, { categorias: Array.from({ length: 31 }, (_, i) => `C${i}`) }));
+  await assertSucceeds(setDoc(doc(db('nuevo'), 'Negocios/nuevo'),
+    { ...negocioNuevo(), rubro: 'Decoración', categorias: [] }));
+});
 test('anonimos: documento, todas las subcolecciones, Soporte y escrituras denegadas', async () => {
   const fs = entorno.unauthenticatedContext().firestore();
   for (const ruta of ['Negocios/a', ...rutas.map(r => `Negocios/a/${r}`), 'Soporte/a']) {

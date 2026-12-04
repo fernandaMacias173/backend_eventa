@@ -35,13 +35,25 @@ service cloud.firestore {
       return nuevo.creadoEn == actual.creadoEn && nuevo.correo == actual.correo &&
         nuevo.consentimientos == actual.consentimientos;
     }
+    // Logo comercial (DERCAS 22.1/22.2 v2.5): vacío, URL canónica del Worker o
+    // secure_url de Cloudinary de la cuenta gfbufvrk cuyo archivo empieza por el uid.
+    function logoValido(p, id) {
+      return p is string && p.size() <= 300 && (p == '' ||
+        p.matches('https://[A-Za-z0-9.-]+/negocios/' + id + '/logo/logo\\.png') ||
+        p.matches('https://res\\.cloudinary\\.com/gfbufvrk/image/upload/(v[0-9]+/)?([A-Za-z0-9_-]+/)*' +
+          id + '_[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)'));
+    }
+    // Rubro y categorías propias: opcionales (negocios previos no los tienen).
+    function rubroValido(d) {
+      return d.get('rubro', '') is string && d.get('rubro', '').size() <= 60 &&
+        d.get('categorias', []) is list && d.get('categorias', []).size() <= 30;
+    }
     function negocioValido(d, id) {
       return campos(d, ['nombre', 'correo', 'telefono', 'logoPath', 'clausulas',
           'limiteProduccionDiario', 'umbralAmarillo', 'umbralRecurrente', 'umbralVip',
-          'estado', 'ultimoAcceso', 'consentimientos'], []) &&
+          'estado', 'ultimoAcceso', 'consentimientos'], ['rubro', 'categorias']) &&
         d.nombre is string && d.correo is string && d.telefono is string &&
-        d.logoPath is string && (d.logoPath == '' ||
-          d.logoPath.matches('https://[A-Za-z0-9.-]+/negocios/' + id + '/logo/logo\\.png')) &&
+        logoValido(d.logoPath, id) && rubroValido(d) &&
         d.clausulas is list && d.limiteProduccionDiario is int && d.limiteProduccionDiario >= 0 &&
         d.umbralAmarillo is int && d.umbralAmarillo >= 0 && d.umbralAmarillo <= 100 &&
         d.umbralRecurrente is int && d.umbralRecurrente >= 0 &&
