@@ -3,7 +3,7 @@ import { before, after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, collection, collectionGroup, query, where, getDoc, getDocs, setDoc, updateDoc,
-  deleteDoc, Timestamp, deleteField, serverTimestamp, setLogLevel } from 'firebase/firestore';
+  deleteDoc, Timestamp, deleteField, serverTimestamp, setLogLevel, writeBatch, increment } from 'firebase/firestore';
 
 // Solo emulador local: nunca se usan configuraciones, usuarios ni datos reales.
 const projectId = 'demo-eventaflex';
@@ -292,6 +292,35 @@ test('pagos existentes no desaparecen; eventos terminales y sus gastos no se edi
   await assertSucceeds(updateDoc(ref, { estado: 'cancelado' }));
   await assertFails(updateDoc(ref, { notas: 'Cambio' }));
   await assertFails(updateDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'), { montoCentavos: 600 }));
+});
+test('cotizaciones: Enviada, estado coherente con pagos y cliente actualizado en lote', async () => {
+  const fs = db('a');
+  const ref = doc(fs, 'Negocios/a/Eventos/e');
+  const item = { inventarioId: 'i', nombre: 'Silla', cantidad: 2, horas: 0, precioUnitarioCentavos: 1275,
+    reglaCobro: 'unidad', control: 'stock', subtotalCentavos: 2550 };
+  await assertSucceeds(updateDoc(ref, { estado: 'enviado', items: [item] }));
+  // Sin pagos no puede figurar como Reserva parcial ni Confirmado.
+  await assertFails(updateDoc(ref, { estado: 'reservaParcial' }));
+  await assertFails(updateDoc(ref, { estado: 'confirmado' }));
+  const p1 = { id: 'p1', montoCentavos: 1000, fecha: ahora, nota: 'Abono' };
+  // Con anticipo no puede seguir como Enviada ni declararse Confirmado.
+  await assertFails(updateDoc(ref, { pagos: [p1], totalPagadoCentavos: 1000 }));
+  await assertFails(updateDoc(ref, { pagos: [p1], totalPagadoCentavos: 1000, estado: 'confirmado' }));
+  await assertSucceeds(updateDoc(ref, { pagos: [p1], totalPagadoCentavos: 1000, estado: 'reservaParcial' }));
+  const p2 = { id: 'p2', montoCentavos: 1550, fecha: ahora, nota: 'Saldo' };
+  // Pago del saldo + contador del cliente en el mismo lote (DERCAS 10).
+  const lote = writeBatch(fs);
+  lote.update(ref, { pagos: [p1, p2], totalPagadoCentavos: 2550, estado: 'confirmado' });
+  lote.update(doc(fs, 'Negocios/a/Clientes/c'), { totalEventos: increment(1), categoria: 'recurrente' });
+  await assertSucceeds(lote.commit());
+  await assertFails(updateDoc(ref, { estado: 'reservaParcial' }));
+  await assertSucceeds(updateDoc(ref, { estado: 'finalizado' }));
+  // Límites de tamaño y el otro negocio no puede tocarla.
+  const nuevo = doc(fs, 'Negocios/a/Eventos/n');
+  await assertFails(setDoc(nuevo, { ...evento(), notas: 'x'.repeat(501) }));
+  await assertFails(setDoc(nuevo, { ...evento(), items: Array(101).fill(item) }));
+  await assertFails(setDoc(doc(db('b'), 'Negocios/a/Eventos/n'), evento()));
+  await assertFails(setDoc(nuevo, { ...evento(), totalPagadoCentavos: 100 }));
 });
 test('coordenadas opcionales, dinero entero y gastos ayudante válidos', async () => {
   const fs = db('a');
