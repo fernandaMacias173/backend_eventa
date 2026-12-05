@@ -364,3 +364,17 @@ test('F6 gastos: concepto, monto y ayudante con límites; otro negocio no lee ni
   await assertFails(setDoc(doc(db('b'), 'Negocios/a/Eventos/e/Gastos/intruso'), gasto()));
   await assertFails(getDocs(collection(db('admin', { admin: true }), 'Negocios/a/Eventos/e/Gastos')));
 });
+
+test('F7 recordatorios: título y eventoId con límites; completar y borrar; aislamiento', async () => {
+  const fs = db('a');
+  const ruta = 'Negocios/a/Recordatorios/f7';
+  await assertSucceeds(setDoc(doc(fs, ruta), { ...datos('Recordatorios/r', 'a'), titulo: 'Comprar insumos', eventoId: 'e' }));
+  await assertSucceeds(updateDoc(doc(fs, ruta), { completado: true, actualizadoEn: ahora }));
+  for (const malo of [{ titulo: '' }, { titulo: 'x'.repeat(101) }, { eventoId: 'y'.repeat(101) }, { completado: 'si' },
+    { fechaHora: '2026-12-05' }, { prioridad: 1 }]) {
+    await assertFails(setDoc(doc(fs, 'Negocios/a/Recordatorios/malo'), { ...datos('Recordatorios/r', 'a'), ...malo }));
+  }
+  await assertFails(getDocs(collection(db('b'), 'Negocios/a/Recordatorios')));
+  await assertFails(getDocs(collection(db('admin', { admin: true }), 'Negocios/a/Recordatorios')));
+  await assertSucceeds(deleteDoc(doc(fs, ruta)));
+});
