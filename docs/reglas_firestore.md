@@ -8,7 +8,7 @@ Storage, índices, Functions, Hosting ni migraciones de datos.
 
 | Identidad | Documento `Negocios/{uid}` | Subcolecciones definidas | `Soporte` |
 |---|---|---|---|
-| Anónimo | Denegado | Denegado | Denegado |
+| Anónimo | Denegado | Denegado | Solo crear solicitud `pre_login` validada (v2.11); sin leer, editar ni borrar |
 | Dueño activo | Crear propio activo; leer/editar propio sin cambiar estado | Solo propias, con validaciones | Crear abierto y leer propio |
 | Dueño suspendido | Denegado | Denegado | Denegado |
 | Claim `admin: true` | Leer/listar; actualizar exclusivamente estado | Siempre denegado, incluso si coincide el UID | Leer/listar, responder y cerrar |
@@ -28,6 +28,13 @@ Los permisos de Firestore no cambian las reglas de Storage.
 - La creación de Soporte no admite respuestas prefabricadas; el admin solo
   puede alterar estado, respuesta, respondidoEn y actualizadoEn. Responder
   requiere texto no vacío y Timestamp; cerrar no exige respuesta previa.
+- v2.11: soporte público pre-login. Sin sesión se crea solo con `origen`
+  `pre_login`, `estado` `abierto`, sin `negocioId` ni respuesta, `creadoEn`
+  igual a la hora del servidor y los campos `nombreNegocio` (2–80),
+  `correoContacto` (5–100), `telefonoContacto` (7–20), `categoria`,
+  `prioridad` y `mensaje` (10–500). Un usuario autenticado no puede crear
+  tickets `pre_login`. Limitación conocida: sin App Check no se limita la
+  cantidad de solicitudes públicas.
 - Los eventos terminales no se editan; se impide eliminar eventos con pagos
   y se conserva por pertenencia la lista previa de pagos al actualizar (RN-06).
   Los gastos de un evento terminal tampoco se alteran (§15).
