@@ -142,10 +142,12 @@ service cloud.firestore {
         d.titulo is string && d.categoria is string &&
         d.fotoPath == 'negocios/' + uid + '/portafolio/' + id + '.jpg';
     }
+    // F7 (DERCAS 9): mismos límites que el formulario de la app.
     function recordatorioValido(d) {
       return campos(d, ['titulo', 'fechaHora', 'completado'], ['eventoId']) &&
-        d.titulo is string && d.fechaHora is timestamp && d.completado is bool &&
-        d.get('eventoId', '') is string;
+        d.titulo is string && d.titulo.size() > 0 && d.titulo.size() <= 100 &&
+        d.fechaHora is timestamp && d.completado is bool &&
+        d.get('eventoId', '') is string && d.get('eventoId', '').size() <= 100;
     }
     match /Negocios/{uid} {
       allow read: if esAdmin() || (esDueno(uid) && resource.data.estado == 'activo');
