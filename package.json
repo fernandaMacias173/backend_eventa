@@ -11,6 +11,8 @@
     "test:worker-local": "node --test tests/worker_runtime.test.mjs",
     "evaluar:png": "node scripts/evaluar_png.mjs --guardar",
     "test": "firebase emulators:exec --only firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/firestore.test.mjs\"",
+    "test:b5": "firebase emulators:exec --only auth,firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/superadmin.test.mjs\"",
+    "superadmin": "node scripts/superadmin.mjs",
     "emulators": "firebase emulators:start --project demo-eventaflex",
     "deploy:rules": "firebase deploy --only firestore:rules --project eventaflex",
     "deploy:indexes": "firebase deploy --only firestore:indexes --project eventaflex",
@@ -20,6 +22,7 @@
     "@firebase/rules-unit-testing": "5.0.2",
     "fast-png": "8.0.0",
     "firebase": "12.19.0",
+    "firebase-admin": "14.5.1",
     "firebase-tools": "15.37.0",
     "wrangler": "4.170.0"
   }
