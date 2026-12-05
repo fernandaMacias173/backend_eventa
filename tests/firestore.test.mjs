@@ -3,7 +3,7 @@ import { before, after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, collection, collectionGroup, query, where, getDoc, getDocs, setDoc, updateDoc,
-  deleteDoc, Timestamp, deleteField, setLogLevel } from 'firebase/firestore';
+  deleteDoc, Timestamp, deleteField, serverTimestamp, setLogLevel } from 'firebase/firestore';
 
 // Solo emulador local: nunca se usan configuraciones, usuarios ni datos reales.
 const projectId = 'demo-eventaflex';
@@ -13,6 +13,10 @@ const negocio = () => ({ nombre: 'Negocio sintetico', correo: 'prueba@example.in
   logoPath: '', clausulas: [], limiteProduccionDiario: 0, umbralAmarillo: 80,
   umbralRecurrente: 1, umbralVip: 5, estado: 'activo', ultimoAcceso: ahora,
   consentimientos: { terminos: ahora, privacidad: ahora, responsable: ahora }, ...tiempos });
+// Registro real: marcas con la hora del servidor (request.time), no con el reloj del cliente.
+const negocioNuevo = () => ({ ...negocio(), creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp(),
+  ultimoAcceso: serverTimestamp(),
+  consentimientos: { terminos: serverTimestamp(), privacidad: serverTimestamp(), responsable: serverTimestamp() } });
 const cliente = () => ({ nombre: 'Cliente sintetico', whatsapp: '+593000000000', notas: '',
   categoria: 'nuevo', totalEventos: 0, ...tiempos });
 const inventario = () => ({ nombre: 'Silla sintetica', categoria: 'Alquiler', precioCentavos: 2550,
@@ -56,9 +60,44 @@ beforeEach(async () => {
 
 test('F1: registro con mapa exacto y login con set merge solo ultimoAcceso', async () => {
   const ref = doc(db('nuevo'), 'Negocios/nuevo');
-  await assertSucceeds(setDoc(ref, negocio()));
-  await assertSucceeds(setDoc(ref, { ultimoAcceso: Timestamp.now() }, { merge: true }));
+  await assertSucceeds(setDoc(ref, negocioNuevo()));
+  await assertSucceeds(setDoc(ref, { ultimoAcceso: serverTimestamp() }, { merge: true }));
   assert.equal((await getDoc(ref)).data().nombre, 'Negocio sintetico');
+});
+test('registro: marcas con reloj del cliente son rechazadas; deben ser request.time', async () => {
+  const fs = db('nuevo');
+  const ref = doc(fs, 'Negocios/nuevo');
+  await assertFails(setDoc(ref, negocio()));
+  await assertFails(setDoc(ref, { ...negocioNuevo(), creadoEn: Timestamp.now() }));
+  await assertFails(setDoc(ref, { ...negocioNuevo(), ultimoAcceso: Timestamp.now() }));
+  for (const clave of ['terminos', 'privacidad', 'responsable']) {
+    await assertFails(setDoc(ref, { ...negocioNuevo(),
+      consentimientos: { ...negocioNuevo().consentimientos, [clave]: Timestamp.now() } }));
+  }
+  await assertSucceeds(setDoc(ref, negocioNuevo()));
+});
+test('dueño no modifica consentimientos, creadoEn ni correo; sí otros campos', async () => {
+  const ref = doc(db('a'), 'Negocios/a');
+  await assertFails(updateDoc(ref, { creadoEn: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { correo: 'otro@example.invalid' }));
+  await assertFails(updateDoc(ref, { consentimientos: { terminos: serverTimestamp(), privacidad: ahora, responsable: ahora } }));
+  await assertFails(updateDoc(ref, { 'consentimientos.terminos': serverTimestamp() }));
+  await assertFails(setDoc(ref, { ...negocio(), correo: 'otro@example.invalid' }));
+  await assertSucceeds(updateDoc(ref, { nombre: 'Nombre nuevo', telefono: '+593111111111', actualizadoEn: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { ultimoAcceso: serverTimestamp() }));
+});
+test('logoPath: acepta vacío o URL HTTPS canónica del Worker; rechaza el resto', async () => {
+  const ref = doc(db('a'), 'Negocios/a');
+  for (const valor of ['', 'https://eventaflex-imagenes.example.workers.dev/negocios/a/logo/logo.png']) {
+    await assertSucceeds(updateDoc(ref, { logoPath: valor }));
+  }
+  for (const valor of ['negocios/a/logo/logo.png', 'http://worker.example/negocios/a/logo/logo.png',
+    'https://worker.example/negocios/b/logo/logo.png', 'https://worker.example/negocios/a/logo/logo.png?token=x',
+    'https://worker.example/negocios/a/logo/logo.png#x', 'https://u:p@worker.example/negocios/a/logo/logo.png',
+    'https://worker.example:8443/negocios/a/logo/logo.png', 'https://worker.example/negocios/a/logo/logoxpng',
+    'https://worker.example/x/negocios/a/logo/logo.png', 'https://res.cloudinary.com/x/negocios/a/logo/logo.png?sig=1']) {
+    await assertFails(updateDoc(ref, { logoPath: valor }));
+  }
 });
 test('anonimos: documento, todas las subcolecciones, Soporte y escrituras denegadas', async () => {
   const fs = entorno.unauthenticatedContext().firestore();
