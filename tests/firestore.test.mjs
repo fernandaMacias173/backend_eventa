@@ -349,3 +349,18 @@ test('rutas desconocidas y consultas collectionGroup denegadas', async () => {
     await assertFails(getDocs(collectionGroup(fs, 'Clientes')));
   }
 });
+
+test('F6 gastos: concepto, monto y ayudante con límites; otro negocio no lee ni escribe', async () => {
+  const fs = db('a');
+  const ruta = 'Negocios/a/Eventos/e/Gastos/f6';
+  await assertSucceeds(setDoc(doc(fs, ruta), { ...gasto(), tipo: 'transporte', montoCentavos: 100000000 }));
+  for (const malo of [{ concepto: '' }, { concepto: 'x'.repeat(81) }, { montoCentavos: 0 }, { montoCentavos: -500 },
+    { montoCentavos: 100000001 }, { tipo: 'ayudante', nombreAyudante: '' },
+    { tipo: 'ayudante', nombreAyudante: 'y'.repeat(61) }, { tipo: 'insumo', nombreAyudante: 'Sobra' }]) {
+    await assertFails(setDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/malo'), { ...gasto(), ...malo }));
+  }
+  await assertSucceeds(deleteDoc(doc(fs, ruta)));
+  await assertFails(getDocs(collection(db('b'), 'Negocios/a/Eventos/e/Gastos')));
+  await assertFails(setDoc(doc(db('b'), 'Negocios/a/Eventos/e/Gastos/intruso'), gasto()));
+  await assertFails(getDocs(collection(db('admin', { admin: true }), 'Negocios/a/Eventos/e/Gastos')));
+});
