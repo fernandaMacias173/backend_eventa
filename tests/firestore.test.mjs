@@ -3,7 +3,7 @@ import { before, after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, collection, collectionGroup, query, where, getDoc, getDocs, setDoc, updateDoc,
-  deleteDoc, Timestamp, deleteField, serverTimestamp, setLogLevel } from 'firebase/firestore';
+  deleteDoc, Timestamp, deleteField, serverTimestamp, setLogLevel, writeBatch, increment } from 'firebase/firestore';
 
 // Solo emulador local: nunca se usan configuraciones, usuarios ni datos reales.
 const projectId = 'demo-eventaflex';
@@ -98,6 +98,36 @@ test('logoPath: acepta vacío o URL HTTPS canónica del Worker; rechaza el resto
     'https://worker.example/x/negocios/a/logo/logo.png', 'https://res.cloudinary.com/x/negocios/a/logo/logo.png?sig=1']) {
     await assertFails(updateDoc(ref, { logoPath: valor }));
   }
+});
+test('logoPath: secure_url de Cloudinary (gfbufvrk) con archivo del propio uid', async () => {
+  const ref = doc(db('a'), 'Negocios/a');
+  for (const valor of [
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1733/eventaflex/logos/a_1733.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/a_1.jpg',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v2/eventaflex/logos/a_x-y.webp']) {
+    await assertSucceeds(updateDoc(ref, { logoPath: valor }));
+  }
+  for (const valor of [
+    'http://res.cloudinary.com/gfbufvrk/image/upload/v1/a_1.png',
+    'https://res.cloudinary.com/otra/image/upload/v1/a_1.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/b_1.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/a_1.png?x=1',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/a_1.svg',
+    'https://res.cloudinary.com/gfbufvrk/raw/upload/v1/a_1.png',
+    'https://res.cloudinary.com/gfbufvrk/image/upload/v1/' + 'x/'.repeat(150) + 'a_1.png']) {
+    await assertFails(updateDoc(ref, { logoPath: valor }));
+  }
+});
+test('rubro y categorias: opcionales, tipos y límites', async () => {
+  const ref = doc(db('a'), 'Negocios/a');
+  await assertSucceeds(updateDoc(ref, { rubro: 'Repostería y Postres', categorias: ['Tortas', 'Bocaditos'] }));
+  await assertSucceeds(updateDoc(ref, { rubro: '', categorias: [] }));
+  await assertFails(updateDoc(ref, { rubro: 5 }));
+  await assertFails(updateDoc(ref, { rubro: 'x'.repeat(61) }));
+  await assertFails(updateDoc(ref, { categorias: 'Tortas' }));
+  await assertFails(updateDoc(ref, { categorias: Array.from({ length: 31 }, (_, i) => `C${i}`) }));
+  await assertSucceeds(setDoc(doc(db('nuevo'), 'Negocios/nuevo'),
+    { ...negocioNuevo(), rubro: 'Decoración', categorias: [] }));
 });
 test('anonimos: documento, todas las subcolecciones, Soporte y escrituras denegadas', async () => {
   const fs = entorno.unauthenticatedContext().firestore();
@@ -205,6 +235,41 @@ test('Soporte: respuesta requiere texto y timestamp; tipos inválidos rechazados
     { estado: 'respondido', respuesta: 'Respuesta', respondidoEn: 'hoy' }]) await assertFails(updateDoc(ref, cambio));
   await assertFails(setDoc(doc(db('a'), 'Soporte/invalido'), { ...soporte(), mensaje: 42 }));
 });
+test('catálogo: descripcion opcional, foto Cloudinary propia, límites y CRUD del dueño', async () => {
+  const ref = doc(db('a'), 'Negocios/a/Inventario/i');
+  const foto = 'https://res.cloudinary.com/gfbufvrk/image/upload/v1/eventaflex/catalogo/a_cat_1.jpg';
+  await assertSucceeds(updateDoc(ref, { descripcion: 'Silla blanca acolchada', fotoPath: foto }));
+  await assertSucceeds(updateDoc(ref, { control: 'ninguno', stockTotal: deleteField() }));
+  await assertSucceeds(updateDoc(ref, { activo: false }));
+  for (const cambio of [{ descripcion: 'x'.repeat(301) }, { descripcion: 5 }, { nombre: '' },
+    { nombre: 'x'.repeat(81) }, { categoria: '' }, { categoria: 'x'.repeat(41) },
+    { fotoPath: 'https://res.cloudinary.com/gfbufvrk/image/upload/v1/b_cat_1.jpg' },
+    { fotoPath: 'https://res.cloudinary.com/otra/image/upload/v1/a_cat_1.jpg' },
+    { fotoPath: 'https://evil.example/a_cat_1.jpg' }]) {
+    await assertFails(updateDoc(ref, cambio));
+  }
+  await assertSucceeds(setDoc(doc(db('a'), 'Negocios/a/Inventario/nuevo'),
+    { ...inventario(), descripcion: '', fotoPath: foto }));
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/nuevo')));
+  await assertSucceeds(deleteDoc(doc(db('a'), 'Negocios/a/Inventario/nuevo')));
+});
+test('clientes: correo y cédula/RUC opcionales, WhatsApp internacional y límites', async () => {
+  const ref = doc(db('a'), 'Negocios/a/Clientes/c');
+  await assertSucceeds(updateDoc(ref, { correo: 'ana@correo.ec', identificacion: '1312345678',
+    direccionReferencia: 'Barrio Centro' }));
+  await assertSucceeds(updateDoc(ref, { identificacion: '1312345678001' }));
+  await assertSucceeds(updateDoc(ref, { identificacion: '', correo: '' }));
+  for (const cambio of [{ whatsapp: '0991234567' }, { whatsapp: '+59399' }, { identificacion: '123' },
+    { identificacion: 1312345678 }, { correo: 5 }, { correo: 'x'.repeat(101) }, { nombre: '' },
+    { nombre: 'x'.repeat(101) }, { notas: 'x'.repeat(501) }, { direccionReferencia: 'x'.repeat(201) },
+    { cedula: '1312345678' }]) {
+    await assertFails(updateDoc(ref, cambio));
+  }
+  const nuevo = doc(db('a'), 'Negocios/a/Clientes/nuevo');
+  await assertSucceeds(setDoc(nuevo, { ...cliente(), correo: '', identificacion: '' }));
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Clientes/nuevo')));
+  await assertSucceeds(deleteDoc(nuevo));
+});
 test('tipos críticos y rutas Storage de otro negocio son rechazados', async () => {
   const fs = db('a');
   for (const [ruta, cambio] of [['Inventario/i', { precioCentavos: 25.5 }], ['Inventario/i', { control: 'otro' }],
@@ -227,6 +292,35 @@ test('pagos existentes no desaparecen; eventos terminales y sus gastos no se edi
   await assertSucceeds(updateDoc(ref, { estado: 'cancelado' }));
   await assertFails(updateDoc(ref, { notas: 'Cambio' }));
   await assertFails(updateDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'), { montoCentavos: 600 }));
+});
+test('cotizaciones: Enviada, estado coherente con pagos y cliente actualizado en lote', async () => {
+  const fs = db('a');
+  const ref = doc(fs, 'Negocios/a/Eventos/e');
+  const item = { inventarioId: 'i', nombre: 'Silla', cantidad: 2, horas: 0, precioUnitarioCentavos: 1275,
+    reglaCobro: 'unidad', control: 'stock', subtotalCentavos: 2550 };
+  await assertSucceeds(updateDoc(ref, { estado: 'enviado', items: [item] }));
+  // Sin pagos no puede figurar como Reserva parcial ni Confirmado.
+  await assertFails(updateDoc(ref, { estado: 'reservaParcial' }));
+  await assertFails(updateDoc(ref, { estado: 'confirmado' }));
+  const p1 = { id: 'p1', montoCentavos: 1000, fecha: ahora, nota: 'Abono' };
+  // Con anticipo no puede seguir como Enviada ni declararse Confirmado.
+  await assertFails(updateDoc(ref, { pagos: [p1], totalPagadoCentavos: 1000 }));
+  await assertFails(updateDoc(ref, { pagos: [p1], totalPagadoCentavos: 1000, estado: 'confirmado' }));
+  await assertSucceeds(updateDoc(ref, { pagos: [p1], totalPagadoCentavos: 1000, estado: 'reservaParcial' }));
+  const p2 = { id: 'p2', montoCentavos: 1550, fecha: ahora, nota: 'Saldo' };
+  // Pago del saldo + contador del cliente en el mismo lote (DERCAS 10).
+  const lote = writeBatch(fs);
+  lote.update(ref, { pagos: [p1, p2], totalPagadoCentavos: 2550, estado: 'confirmado' });
+  lote.update(doc(fs, 'Negocios/a/Clientes/c'), { totalEventos: increment(1), categoria: 'recurrente' });
+  await assertSucceeds(lote.commit());
+  await assertFails(updateDoc(ref, { estado: 'reservaParcial' }));
+  await assertSucceeds(updateDoc(ref, { estado: 'finalizado' }));
+  // Límites de tamaño y el otro negocio no puede tocarla.
+  const nuevo = doc(fs, 'Negocios/a/Eventos/n');
+  await assertFails(setDoc(nuevo, { ...evento(), notas: 'x'.repeat(501) }));
+  await assertFails(setDoc(nuevo, { ...evento(), items: Array(101).fill(item) }));
+  await assertFails(setDoc(doc(db('b'), 'Negocios/a/Eventos/n'), evento()));
+  await assertFails(setDoc(nuevo, { ...evento(), totalPagadoCentavos: 100 }));
 });
 test('coordenadas opcionales, dinero entero y gastos ayudante válidos', async () => {
   const fs = db('a');

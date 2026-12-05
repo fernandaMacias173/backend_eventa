@@ -35,13 +35,25 @@ service cloud.firestore {
       return nuevo.creadoEn == actual.creadoEn && nuevo.correo == actual.correo &&
         nuevo.consentimientos == actual.consentimientos;
     }
+    // Logo comercial (DERCAS 22.1/22.2 v2.5): vacío, URL canónica del Worker o
+    // secure_url de Cloudinary de la cuenta gfbufvrk cuyo archivo empieza por el uid.
+    function logoValido(p, id) {
+      return p is string && p.size() <= 300 && (p == '' ||
+        p.matches('https://[A-Za-z0-9.-]+/negocios/' + id + '/logo/logo\\.png') ||
+        p.matches('https://res\\.cloudinary\\.com/gfbufvrk/image/upload/(v[0-9]+/)?([A-Za-z0-9_-]+/)*' +
+          id + '_[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)'));
+    }
+    // Rubro y categorías propias: opcionales (negocios previos no los tienen).
+    function rubroValido(d) {
+      return d.get('rubro', '') is string && d.get('rubro', '').size() <= 60 &&
+        d.get('categorias', []) is list && d.get('categorias', []).size() <= 30;
+    }
     function negocioValido(d, id) {
       return campos(d, ['nombre', 'correo', 'telefono', 'logoPath', 'clausulas',
           'limiteProduccionDiario', 'umbralAmarillo', 'umbralRecurrente', 'umbralVip',
-          'estado', 'ultimoAcceso', 'consentimientos'], []) &&
+          'estado', 'ultimoAcceso', 'consentimientos'], ['rubro', 'categorias']) &&
         d.nombre is string && d.correo is string && d.telefono is string &&
-        d.logoPath is string && (d.logoPath == '' ||
-          d.logoPath.matches('https://[A-Za-z0-9.-]+/negocios/' + id + '/logo/logo\\.png')) &&
+        logoValido(d.logoPath, id) && rubroValido(d) &&
         d.clausulas is list && d.limiteProduccionDiario is int && d.limiteProduccionDiario >= 0 &&
         d.umbralAmarillo is int && d.umbralAmarillo >= 0 && d.umbralAmarillo <= 100 &&
         d.umbralRecurrente is int && d.umbralRecurrente >= 0 &&
@@ -52,34 +64,66 @@ service cloud.firestore {
         d.consentimientos.terminos is timestamp && d.consentimientos.privacidad is timestamp &&
         d.consentimientos.responsable is timestamp;
     }
+    // Foto de catálogo (DERCAS v2.6): ruta del Worker o secure_url de Cloudinary
+    // de la cuenta gfbufvrk cuyo archivo empieza por el uid del negocio.
+    function fotoCatalogoValida(p, uid, id) {
+      return p is string && p.size() <= 300 && (p == '' ||
+        p == 'negocios/' + uid + '/catalogo/' + id + '.jpg' ||
+        p.matches('https://res\\.cloudinary\\.com/gfbufvrk/image/upload/(v[0-9]+/)?([A-Za-z0-9_-]+/)*' +
+          uid + '_[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)'));
+    }
     function inventarioValido(d, uid, id) {
       return campos(d, ['nombre', 'categoria', 'precioCentavos', 'reglaCobro', 'control',
-          'descuentosVolumen', 'fotoPath', 'activo'], ['stockTotal']) &&
-        d.nombre is string && d.categoria is string && d.precioCentavos is int &&
+          'descuentosVolumen', 'fotoPath', 'activo'], ['stockTotal', 'descripcion']) &&
+        d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 80 &&
+        d.categoria is string && d.categoria.size() > 0 && d.categoria.size() <= 40 &&
+        d.get('descripcion', '') is string && d.get('descripcion', '').size() <= 300 &&
+        d.precioCentavos is int &&
         d.precioCentavos >= 0 && d.reglaCobro in ['unidad', 'hora', 'paquete'] &&
         d.control in ['stock', 'produccion', 'ninguno'] &&
         (d.control != 'stock' || ('stockTotal' in d && d.stockTotal is int && d.stockTotal >= 0)) &&
         (!('stockTotal' in d) || (d.stockTotal is int && d.stockTotal >= 0)) &&
-        d.descuentosVolumen is list && d.activo is bool && d.fotoPath is string &&
-        (d.fotoPath == '' || d.fotoPath == 'negocios/' + uid + '/catalogo/' + id + '.jpg');
+        d.descuentosVolumen is list && d.activo is bool && fotoCatalogoValida(d.fotoPath, uid, id);
     }
+    // Clientes (DERCAS 22.1 v2.7): correo e identificacion (cédula/RUC) opcionales.
     function clienteValido(d) {
       return campos(d, ['nombre', 'whatsapp', 'notas', 'categoria', 'totalEventos'],
-          ['direccionReferencia', 'latitud', 'longitud']) &&
-        d.nombre is string && d.whatsapp is string && d.notas is string &&
+          ['direccionReferencia', 'latitud', 'longitud', 'correo', 'identificacion']) &&
+        d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 100 &&
+        d.whatsapp is string && d.whatsapp.matches('\\+[0-9]{8,15}') &&
+        d.notas is string && d.notas.size() <= 500 &&
+        d.get('correo', '') is string && d.get('correo', '').size() <= 100 &&
+        d.get('identificacion', '') is string &&
+        d.get('identificacion', '').matches('([0-9]{10}|[0-9]{13})?') &&
+        d.get('direccionReferencia', '').size() <= 200 &&
         d.categoria in ['nuevo', 'recurrente', 'vip'] &&
         d.totalEventos is int && d.totalEventos >= 0 && ubicacion(d);
+    }
+    // Estado coherente con lo pagado (DERCAS 15, v2.8): Borrador/Enviada sin
+    // pagos; Reserva parcial con anticipo; Confirmado pagado al 100 %.
+    // Finalizado y Cancelado son manuales y conservan los pagos como historial.
+    function estadoCoherente(d) {
+      return (d.estado in ['borrador', 'enviado'] && d.totalPagadoCentavos <= 0) ||
+        (d.estado == 'reservaParcial' && d.totalPagadoCentavos > 0 &&
+          d.totalPagadoCentavos < d.totalCentavos) ||
+        (d.estado == 'confirmado' && d.totalPagadoCentavos >= d.totalCentavos) ||
+        d.estado in ['finalizado', 'cancelado'];
     }
     function eventoValido(d) {
       return campos(d, ['clienteId', 'clienteNombre', 'fecha', 'fechaClave', 'estado', 'items',
           'descuentoCentavos', 'descuentoMotivo', 'totalCentavos', 'pagos',
           'totalPagadoCentavos', 'lugar', 'notas', 'direccionReferencia'], ['latitud', 'longitud']) &&
-        d.clienteId is string && d.clienteNombre is string && d.fecha is timestamp &&
+        d.clienteId is string && d.clienteId.size() <= 100 &&
+        d.clienteNombre is string && d.clienteNombre.size() <= 100 && d.fecha is timestamp &&
         d.fechaClave is string && d.fechaClave.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
-        d.estado in ['borrador', 'reservaParcial', 'confirmado', 'finalizado', 'cancelado'] &&
-        d.items is list && d.pagos is list && d.descuentoCentavos is int && d.descuentoCentavos >= 0 &&
-        d.descuentoMotivo is string && d.totalCentavos is int && d.totalCentavos >= 0 &&
-        d.totalPagadoCentavos is int && d.lugar is string && d.notas is string && ubicacion(d);
+        d.estado in ['borrador', 'enviado', 'reservaParcial', 'confirmado', 'finalizado', 'cancelado'] &&
+        d.items is list && d.items.size() <= 100 && d.pagos is list &&
+        d.descuentoCentavos is int && d.descuentoCentavos >= 0 &&
+        d.descuentoMotivo is string && d.descuentoMotivo.size() <= 100 &&
+        d.totalCentavos is int && d.totalCentavos >= 0 &&
+        d.totalPagadoCentavos is int && estadoCoherente(d) &&
+        d.lugar is string && d.notas is string && d.notas.size() <= 500 &&
+        d.direccionReferencia.size() <= 200 && ubicacion(d);
     }
     function gastoValido(d) {
       return campos(d, ['concepto', 'tipo', 'montoCentavos', 'fecha'], ['nombreAyudante']) &&
