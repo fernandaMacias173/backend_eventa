@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { before, after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, collection, collectionGroup, query, where, getDoc, getDocs, setDoc, updateDoc,
+import { doc, addDoc, collection, collectionGroup, query, where, getDoc, getDocs, setDoc, updateDoc,
   deleteDoc, Timestamp, deleteField, serverTimestamp, setLogLevel, writeBatch, increment } from 'firebase/firestore';
 
 // Solo emulador local: nunca se usan configuraciones, usuarios ni datos reales.
@@ -25,8 +25,12 @@ const evento = () => ({ clienteId: 'c', clienteNombre: 'Cliente sintetico', fech
   estado: 'borrador', items: [], descuentoCentavos: 0, descuentoMotivo: '', totalCentavos: 2550,
   pagos: [], totalPagadoCentavos: 0, lugar: '', notas: '', direccionReferencia: '', ...tiempos });
 const gasto = () => ({ concepto: 'Harina sintetica', tipo: 'insumo', montoCentavos: 500, fecha: ahora, ...tiempos });
+// Las altas de Soporte exigen la hora del servidor en creadoEn (v2.11).
 const soporte = (id = 'a') => ({ negocioId: id, nombreNegocio: 'Negocio sintetico', mensaje: 'Consulta sintetica',
-  estado: 'abierto', ...tiempos });
+  estado: 'abierto', creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp() });
+const ticketPublico = () => ({ nombreNegocio: 'Dulces Sinteticos', correoContacto: 'dueno@ejemplo.test',
+  telefonoContacto: '+593990000000', categoria: 'acceso', prioridad: 'critica', origen: 'pre_login',
+  mensaje: 'No puedo entrar: perdi acceso a mi correo registrado.', estado: 'abierto', creadoEn: serverTimestamp() });
 const rutas = ['Inventario/i', 'Clientes/c', 'Eventos/e', 'Eventos/e/Gastos/g', 'Portafolio/p', 'Recordatorios/r'];
 function datos(ruta, uid) {
   if (ruta.startsWith('Inventario')) return inventario();
@@ -377,4 +381,67 @@ test('F7 recordatorios: título y eventoId con límites; completar y borrar; ais
   await assertFails(getDocs(collection(db('b'), 'Negocios/a/Recordatorios')));
   await assertFails(getDocs(collection(db('admin', { admin: true }), 'Negocios/a/Recordatorios')));
   await assertSucceeds(deleteDoc(doc(fs, ruta)));
+});
+
+test('v2.11 Soporte público: sin sesión crea ticket pre-login válido con prioridad crítica', async () => {
+  const anon = entorno.unauthenticatedContext().firestore();
+  await assertSucceeds(setDoc(doc(anon, 'Soporte/publico1'), ticketPublico()));
+  for (const [categoria, prioridad] of [['cobro', 'media'], ['tecnico', 'media'], ['consulta', 'baja']]) {
+    await assertSucceeds(addDoc(collection(anon, 'Soporte'), { ...ticketPublico(), categoria, prioridad }));
+  }
+  const admin = db('admin', { admin: true });
+  const guardado = (await getDoc(doc(admin, 'Soporte/publico1'))).data();
+  assert.equal(guardado.prioridad, 'critica');
+  assert.equal(guardado.origen, 'pre_login');
+});
+
+test('v2.11 Soporte público: payloads inválidos rechazados', async () => {
+  const anon = entorno.unauthenticatedContext().firestore();
+  const { correoContacto, ...sinCorreo } = ticketPublico();
+  const malos = [
+    sinCorreo,
+    { nombreNegocio: 'A' }, { nombreNegocio: 'x'.repeat(81) },
+    { correoContacto: 'a@b' }, { correoContacto: 'x'.repeat(101) },
+    { telefonoContacto: '123456' }, { telefonoContacto: '1'.repeat(21) },
+    { categoria: 'otra' }, { prioridad: 'alta' }, { origen: 'app_autenticada' }, { origen: 'web' },
+    { estado: 'respondido' }, { estado: 'cerrado' }, { mensaje: 'Corto' }, { mensaje: 'x'.repeat(501) },
+    { creadoEn: ahora }, { negocioId: 'a' }, { respuesta: 'Falsa' }, { respondidoEn: ahora },
+    { campoExtra: true }, { mensaje: 42 },
+  ];
+  for (const malo of malos) {
+    await assertFails(setDoc(doc(anon, 'Soporte/malo'), malo === sinCorreo ? malo : { ...ticketPublico(), ...malo }));
+  }
+  // Un usuario autenticado no puede hacerse pasar por pre-login.
+  await assertFails(setDoc(doc(db('a'), 'Soporte/finge'), ticketPublico()));
+});
+
+test('v2.11 Soporte público: sin lectura, edición ni borrado públicos; solo admin lista', async () => {
+  await entorno.withSecurityRulesDisabled(async c => {
+    await setDoc(doc(c.firestore(), 'Soporte/pub'), { ...ticketPublico(), creadoEn: ahora });
+  });
+  const anon = entorno.unauthenticatedContext().firestore();
+  await assertFails(getDoc(doc(anon, 'Soporte/pub')));
+  await assertFails(getDocs(collection(anon, 'Soporte')));
+  await assertFails(updateDoc(doc(anon, 'Soporte/pub'), { prioridad: 'baja' }));
+  await assertFails(deleteDoc(doc(anon, 'Soporte/pub')));
+  for (const otro of [db('a'), db('b')]) {
+    await assertFails(getDoc(doc(otro, 'Soporte/pub')));
+    await assertFails(getDocs(collection(otro, 'Soporte')));
+  }
+  const admin = db('admin', { admin: true });
+  await assertSucceeds(getDocs(query(collection(admin, 'Soporte'), where('prioridad', '==', 'critica'))));
+  await assertFails(updateDoc(doc(admin, 'Soporte/pub'), { prioridad: 'baja' }));
+  await assertSucceeds(updateDoc(doc(admin, 'Soporte/pub'), { estado: 'respondido', respuesta: 'Te escribimos por WhatsApp.', respondidoEn: ahora }));
+  await assertSucceeds(updateDoc(doc(admin, 'Soporte/pub'), { estado: 'cerrado' }));
+  await assertFails(deleteDoc(doc(admin, 'Soporte/pub')));
+});
+
+test('v2.11 Soporte del dueño: clasificación opcional y validada; no puede marcarse pre-login', async () => {
+  const fs = db('a');
+  await assertSucceeds(setDoc(doc(fs, 'Soporte/clasificado'), { ...soporte(), categoria: 'tecnico', prioridad: 'media',
+    origen: 'app_autenticada', telefonoContacto: '0991234567' }));
+  await assertSucceeds(getDocs(query(collection(fs, 'Soporte'), where('negocioId', '==', 'a'))));
+  for (const malo of [{ origen: 'pre_login' }, { prioridad: 'urgente' }, { categoria: 'ventas' }, { telefonoContacto: '12' }]) {
+    await assertFails(setDoc(doc(fs, 'Soporte/malo'), { ...soporte(), ...malo }));
+  }
 });

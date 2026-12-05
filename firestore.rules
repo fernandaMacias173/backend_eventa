@@ -199,17 +199,50 @@ service cloud.firestore {
         allow create, update: if duenoActivo(uid) && recordatorioValido(request.resource.data);
       }
     }
+    // Soporte (DERCAS 7.4, 22.1 y v2.11). Tipos de todos los campos; los
+    // límites de tamaño se exigen al crear para no bloquear respuestas a
+    // solicitudes antiguas.
     function soporteValido(d) {
-      return campos(d, ['negocioId', 'nombreNegocio', 'mensaje', 'estado'], ['respuesta', 'respondidoEn']) &&
-        d.negocioId is string && d.nombreNegocio is string && d.mensaje is string &&
+      return campos(d, ['nombreNegocio', 'mensaje', 'estado'],
+          ['negocioId', 'respuesta', 'respondidoEn', 'correoContacto', 'telefonoContacto',
+            'categoria', 'prioridad', 'origen']) &&
+        d.nombreNegocio is string && d.mensaje is string &&
         d.estado in ['abierto', 'respondido', 'cerrado'] &&
-        d.get('respuesta', '') is string && d.get('respondidoEn', request.time) is timestamp;
+        d.get('negocioId', '') is string &&
+        d.get('respuesta', '') is string && d.get('respondidoEn', request.time) is timestamp &&
+        d.get('correoContacto', '') is string && d.get('telefonoContacto', '') is string &&
+        d.get('categoria', 'consulta') in ['acceso', 'cobro', 'tecnico', 'consulta'] &&
+        d.get('prioridad', 'media') in ['critica', 'media', 'baja'] &&
+        d.get('origen', 'app_autenticada') in ['pre_login', 'app_autenticada'];
+    }
+    function texto(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+    // Alta nueva: abierta, sin respuesta y con la hora del servidor.
+    function soporteNuevo(d) {
+      return soporteValido(d) && d.estado == 'abierto' &&
+        !('respuesta' in d) && !('respondidoEn' in d) && d.creadoEn == request.time &&
+        texto(d.nombreNegocio, 2, 80) && texto(d.mensaje, 10, 500);
+    }
+    // v2.11: ticket público desde "Ayuda de acceso" (sin sesión). Todos los
+    // campos de contacto y clasificación son obligatorios; no hay negocioId.
+    function soportePreLogin(d) {
+      return request.auth == null && soporteNuevo(d) &&
+        d.keys().hasAll(['correoContacto', 'telefonoContacto', 'categoria', 'prioridad', 'origen']) &&
+        !('negocioId' in d) && d.origen == 'pre_login' &&
+        texto(d.correoContacto, 5, 100) && texto(d.telefonoContacto, 7, 20);
+    }
+    // Ticket del dueño autenticado y activo: contacto y clasificación opcionales.
+    function soporteDueno(d) {
+      return 'negocioId' in d && duenoActivo(d.negocioId) && soporteNuevo(d) &&
+        d.get('origen', 'app_autenticada') == 'app_autenticada' &&
+        (!('correoContacto' in d) || texto(d.correoContacto, 5, 100)) &&
+        (!('telefonoContacto' in d) || texto(d.telefonoContacto, 7, 20));
     }
     match /Soporte/{id} {
-      allow create: if duenoActivo(request.resource.data.negocioId) &&
-        soporteValido(request.resource.data) && request.resource.data.estado == 'abierto' &&
-        request.resource.data.get('respuesta', '') == '' && !('respondidoEn' in request.resource.data);
-      allow read: if esAdmin() || duenoActivo(resource.data.negocioId);
+      allow create: if soportePreLogin(request.resource.data) || soporteDueno(request.resource.data);
+      // Nadie sin sesión lee: solo el superadmin y el dueño de sus propios tickets.
+      allow read: if esAdmin() || duenoActivo(resource.data.get('negocioId', ''));
       allow update: if esAdmin() && soporteValido(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['estado', 'respuesta', 'respondidoEn', 'actualizadoEn']) &&
