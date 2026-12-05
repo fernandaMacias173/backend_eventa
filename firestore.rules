@@ -126,11 +126,15 @@ service cloud.firestore {
         d.lugar is string && d.notas is string && d.notas.size() <= 500 &&
         d.direccionReferencia.size() <= 200 && ubicacion(d);
     }
+    // F6 (DERCAS 11): mismos límites que el formulario de la app.
     function gastoValido(d) {
       return campos(d, ['concepto', 'tipo', 'montoCentavos', 'fecha'], ['nombreAyudante']) &&
-        d.concepto is string && d.tipo in ['insumo', 'transporte', 'dano', 'ayudante', 'otro'] &&
-        d.montoCentavos is int && d.fecha is timestamp &&
-        (d.tipo != 'ayudante' || ('nombreAyudante' in d && d.nombreAyudante is string)) &&
+        d.concepto is string && d.concepto.size() > 0 && d.concepto.size() <= 80 &&
+        d.tipo in ['insumo', 'transporte', 'dano', 'ayudante', 'otro'] &&
+        d.montoCentavos is int && d.montoCentavos > 0 && d.montoCentavos <= 100000000 &&
+        d.fecha is timestamp &&
+        (d.tipo != 'ayudante' || ('nombreAyudante' in d && d.nombreAyudante is string &&
+          d.nombreAyudante.size() > 0 && d.nombreAyudante.size() <= 60)) &&
         (!('nombreAyudante' in d) || (d.tipo == 'ayudante' && d.nombreAyudante is string));
     }
     function portafolioValido(d, uid, id) {
