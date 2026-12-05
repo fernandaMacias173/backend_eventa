@@ -1,0 +1,216 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function esAdmin() {
+      return request.auth != null && request.auth.token.get('admin', false) == true;
+    }
+    // RN-04 prevalece aunque el uid del superadmin coincida con el negocio.
+    function esDueno(id) {
+      return request.auth != null && !esAdmin() && request.auth.uid == id;
+    }
+    function duenoActivo(id) {
+      return esDueno(id) &&
+        get(/databases/$(database)/documents/Negocios/$(id)).data.estado == 'activo';
+    }
+    function campos(d, obligatorios, opcionales) {
+      return d.keys().hasAll(obligatorios.concat(['creadoEn'])) &&
+        d.keys().hasOnly(obligatorios.concat(opcionales).concat(['creadoEn', 'actualizadoEn'])) &&
+        d.creadoEn is timestamp && d.get('actualizadoEn', request.time) is timestamp;
+    }
+    function ubicacion(d) {
+      return d.get('direccionReferencia', '') is string &&
+        d.get('latitud', 0) is number && d.get('latitud', 0) >= -90 &&
+        d.get('latitud', 0) <= 90 && d.get('longitud', 0) is number &&
+        d.get('longitud', 0) >= -180 && d.get('longitud', 0) <= 180;
+    }
+    // Registro: todas las marcas de tiempo son la hora del servidor (evidencia LOPDP).
+    function negocioCreadoConHoraServidor(d) {
+      return d.creadoEn == request.time && d.ultimoAcceso == request.time &&
+        d.consentimientos.terminos == request.time &&
+        d.consentimientos.privacidad == request.time &&
+        d.consentimientos.responsable == request.time;
+    }
+    // Tras el registro el dueño no puede reescribir estos campos.
+    function negocioInmutableIntacto(nuevo, actual) {
+      return nuevo.creadoEn == actual.creadoEn && nuevo.correo == actual.correo &&
+        nuevo.consentimientos == actual.consentimientos;
+    }
+    // Logo comercial (DERCAS 22.1/22.2 v2.5): vacío, URL canónica del Worker o
+    // secure_url de Cloudinary de la cuenta gfbufvrk cuyo archivo empieza por el uid.
+    function logoValido(p, id) {
+      return p is string && p.size() <= 300 && (p == '' ||
+        p.matches('https://[A-Za-z0-9.-]+/negocios/' + id + '/logo/logo\\.png') ||
+        p.matches('https://res\\.cloudinary\\.com/gfbufvrk/image/upload/(v[0-9]+/)?([A-Za-z0-9_-]+/)*' +
+          id + '_[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)'));
+    }
+    // Rubro y categorías propias: opcionales (negocios previos no los tienen).
+    function rubroValido(d) {
+      return d.get('rubro', '') is string && d.get('rubro', '').size() <= 60 &&
+        d.get('categorias', []) is list && d.get('categorias', []).size() <= 30;
+    }
+    function negocioValido(d, id) {
+      return campos(d, ['nombre', 'correo', 'telefono', 'logoPath', 'clausulas',
+          'limiteProduccionDiario', 'umbralAmarillo', 'umbralRecurrente', 'umbralVip',
+          'estado', 'ultimoAcceso', 'consentimientos'], ['rubro', 'categorias']) &&
+        d.nombre is string && d.correo is string && d.telefono is string &&
+        logoValido(d.logoPath, id) && rubroValido(d) &&
+        d.clausulas is list && d.limiteProduccionDiario is int && d.limiteProduccionDiario >= 0 &&
+        d.umbralAmarillo is int && d.umbralAmarillo >= 0 && d.umbralAmarillo <= 100 &&
+        d.umbralRecurrente is int && d.umbralRecurrente >= 0 &&
+        d.umbralVip is int && d.umbralVip >= d.umbralRecurrente &&
+        d.estado in ['activo', 'suspendido'] && d.ultimoAcceso is timestamp &&
+        d.consentimientos is map &&
+        d.consentimientos.keys().hasOnly(['terminos', 'privacidad', 'responsable']) &&
+        d.consentimientos.terminos is timestamp && d.consentimientos.privacidad is timestamp &&
+        d.consentimientos.responsable is timestamp;
+    }
+    // Foto de catálogo (DERCAS v2.6): ruta del Worker o secure_url de Cloudinary
+    // de la cuenta gfbufvrk cuyo archivo empieza por el uid del negocio.
+    function fotoCatalogoValida(p, uid, id) {
+      return p is string && p.size() <= 300 && (p == '' ||
+        p == 'negocios/' + uid + '/catalogo/' + id + '.jpg' ||
+        p.matches('https://res\\.cloudinary\\.com/gfbufvrk/image/upload/(v[0-9]+/)?([A-Za-z0-9_-]+/)*' +
+          uid + '_[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)'));
+    }
+    function inventarioValido(d, uid, id) {
+      return campos(d, ['nombre', 'categoria', 'precioCentavos', 'reglaCobro', 'control',
+          'descuentosVolumen', 'fotoPath', 'activo'], ['stockTotal', 'descripcion']) &&
+        d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 80 &&
+        d.categoria is string && d.categoria.size() > 0 && d.categoria.size() <= 40 &&
+        d.get('descripcion', '') is string && d.get('descripcion', '').size() <= 300 &&
+        d.precioCentavos is int &&
+        d.precioCentavos >= 0 && d.reglaCobro in ['unidad', 'hora', 'paquete'] &&
+        d.control in ['stock', 'produccion', 'ninguno'] &&
+        (d.control != 'stock' || ('stockTotal' in d && d.stockTotal is int && d.stockTotal >= 0)) &&
+        (!('stockTotal' in d) || (d.stockTotal is int && d.stockTotal >= 0)) &&
+        d.descuentosVolumen is list && d.activo is bool && fotoCatalogoValida(d.fotoPath, uid, id);
+    }
+    // Clientes (DERCAS 22.1 v2.7): correo e identificacion (cédula/RUC) opcionales.
+    function clienteValido(d) {
+      return campos(d, ['nombre', 'whatsapp', 'notas', 'categoria', 'totalEventos'],
+          ['direccionReferencia', 'latitud', 'longitud', 'correo', 'identificacion']) &&
+        d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 100 &&
+        d.whatsapp is string && d.whatsapp.matches('\\+[0-9]{8,15}') &&
+        d.notas is string && d.notas.size() <= 500 &&
+        d.get('correo', '') is string && d.get('correo', '').size() <= 100 &&
+        d.get('identificacion', '') is string &&
+        d.get('identificacion', '').matches('([0-9]{10}|[0-9]{13})?') &&
+        d.get('direccionReferencia', '').size() <= 200 &&
+        d.categoria in ['nuevo', 'recurrente', 'vip'] &&
+        d.totalEventos is int && d.totalEventos >= 0 && ubicacion(d);
+    }
+    // Estado coherente con lo pagado (DERCAS 15, v2.8): Borrador/Enviada sin
+    // pagos; Reserva parcial con anticipo; Confirmado pagado al 100 %.
+    // Finalizado y Cancelado son manuales y conservan los pagos como historial.
+    function estadoCoherente(d) {
+      return (d.estado in ['borrador', 'enviado'] && d.totalPagadoCentavos <= 0) ||
+        (d.estado == 'reservaParcial' && d.totalPagadoCentavos > 0 &&
+          d.totalPagadoCentavos < d.totalCentavos) ||
+        (d.estado == 'confirmado' && d.totalPagadoCentavos >= d.totalCentavos) ||
+        d.estado in ['finalizado', 'cancelado'];
+    }
+    function eventoValido(d) {
+      return campos(d, ['clienteId', 'clienteNombre', 'fecha', 'fechaClave', 'estado', 'items',
+          'descuentoCentavos', 'descuentoMotivo', 'totalCentavos', 'pagos',
+          'totalPagadoCentavos', 'lugar', 'notas', 'direccionReferencia'], ['latitud', 'longitud']) &&
+        d.clienteId is string && d.clienteId.size() <= 100 &&
+        d.clienteNombre is string && d.clienteNombre.size() <= 100 && d.fecha is timestamp &&
+        d.fechaClave is string && d.fechaClave.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+        d.estado in ['borrador', 'enviado', 'reservaParcial', 'confirmado', 'finalizado', 'cancelado'] &&
+        d.items is list && d.items.size() <= 100 && d.pagos is list &&
+        d.descuentoCentavos is int && d.descuentoCentavos >= 0 &&
+        d.descuentoMotivo is string && d.descuentoMotivo.size() <= 100 &&
+        d.totalCentavos is int && d.totalCentavos >= 0 &&
+        d.totalPagadoCentavos is int && estadoCoherente(d) &&
+        d.lugar is string && d.notas is string && d.notas.size() <= 500 &&
+        d.direccionReferencia.size() <= 200 && ubicacion(d);
+    }
+    function gastoValido(d) {
+      return campos(d, ['concepto', 'tipo', 'montoCentavos', 'fecha'], ['nombreAyudante']) &&
+        d.concepto is string && d.tipo in ['insumo', 'transporte', 'dano', 'ayudante', 'otro'] &&
+        d.montoCentavos is int && d.fecha is timestamp &&
+        (d.tipo != 'ayudante' || ('nombreAyudante' in d && d.nombreAyudante is string)) &&
+        (!('nombreAyudante' in d) || (d.tipo == 'ayudante' && d.nombreAyudante is string));
+    }
+    function portafolioValido(d, uid, id) {
+      return campos(d, ['titulo', 'categoria', 'fotoPath'], []) &&
+        d.titulo is string && d.categoria is string &&
+        d.fotoPath == 'negocios/' + uid + '/portafolio/' + id + '.jpg';
+    }
+    function recordatorioValido(d) {
+      return campos(d, ['titulo', 'fechaHora', 'completado'], ['eventoId']) &&
+        d.titulo is string && d.fechaHora is timestamp && d.completado is bool &&
+        d.get('eventoId', '') is string;
+    }
+    match /Negocios/{uid} {
+      allow read: if esAdmin() || (esDueno(uid) && resource.data.estado == 'activo');
+      allow create: if esDueno(uid) && negocioValido(request.resource.data, uid) &&
+        negocioCreadoConHoraServidor(request.resource.data) &&
+        request.resource.data.estado == 'activo';
+      allow update: if
+        (esDueno(uid) && resource.data.estado == 'activo' &&
+          request.resource.data.estado == resource.data.estado && negocioValido(request.resource.data, uid) &&
+          negocioInmutableIntacto(request.resource.data, resource.data)) ||
+        (esAdmin() && request.resource.data.estado in ['activo', 'suspendido'] &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado']));
+      allow delete: if false;
+
+      match /Inventario/{id} {
+        allow read, delete: if duenoActivo(uid);
+        allow create, update: if duenoActivo(uid) && inventarioValido(request.resource.data, uid, id);
+      }
+      match /Clientes/{id} {
+        allow read, delete: if duenoActivo(uid);
+        allow create, update: if duenoActivo(uid) && clienteValido(request.resource.data);
+      }
+      match /Eventos/{id} {
+        allow read: if duenoActivo(uid);
+        allow create: if duenoActivo(uid) && eventoValido(request.resource.data);
+        // No se eliminan pagos: conservación por pertenencia, sin límite artificial de lista.
+        allow update: if duenoActivo(uid) && eventoValido(request.resource.data) &&
+          !(resource.data.estado in ['finalizado', 'cancelado']) &&
+          request.resource.data.pagos.hasAll(resource.data.pagos) &&
+          request.resource.data.pagos.size() >= resource.data.pagos.size();
+        allow delete: if duenoActivo(uid) && resource.data.pagos.size() == 0 &&
+          !(resource.data.estado in ['finalizado', 'cancelado']);
+        match /Gastos/{gastoId} {
+          allow read: if duenoActivo(uid);
+          allow create, update: if duenoActivo(uid) && gastoValido(request.resource.data) &&
+            !(get(/databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)).data.estado
+              in ['finalizado', 'cancelado']);
+          allow delete: if duenoActivo(uid) &&
+            !(get(/databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)).data.estado
+              in ['finalizado', 'cancelado']);
+        }
+      }
+      match /Portafolio/{id} {
+        allow read, delete: if duenoActivo(uid);
+        allow create, update: if duenoActivo(uid) && portafolioValido(request.resource.data, uid, id);
+      }
+      match /Recordatorios/{id} {
+        allow read, delete: if duenoActivo(uid);
+        allow create, update: if duenoActivo(uid) && recordatorioValido(request.resource.data);
+      }
+    }
+    function soporteValido(d) {
+      return campos(d, ['negocioId', 'nombreNegocio', 'mensaje', 'estado'], ['respuesta', 'respondidoEn']) &&
+        d.negocioId is string && d.nombreNegocio is string && d.mensaje is string &&
+        d.estado in ['abierto', 'respondido', 'cerrado'] &&
+        d.get('respuesta', '') is string && d.get('respondidoEn', request.time) is timestamp;
+    }
+    match /Soporte/{id} {
+      allow create: if duenoActivo(request.resource.data.negocioId) &&
+        soporteValido(request.resource.data) && request.resource.data.estado == 'abierto' &&
+        request.resource.data.get('respuesta', '') == '' && !('respondidoEn' in request.resource.data);
+      allow read: if esAdmin() || duenoActivo(resource.data.negocioId);
+      allow update: if esAdmin() && soporteValido(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['estado', 'respuesta', 'respondidoEn', 'actualizadoEn']) &&
+        (request.resource.data.estado == 'cerrado' ||
+          (request.resource.data.estado == 'respondido' && request.resource.data.respuesta is string &&
+            request.resource.data.respuesta.size() > 0 && request.resource.data.respondidoEn is timestamp));
+      allow delete: if false;
+    }
+    // Las demás rutas (incluidos niveles más profundos) se deniegan por defecto.
+  }
+}
