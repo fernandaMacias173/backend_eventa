@@ -79,7 +79,8 @@ service cloud.firestore {
         d.categoria is string && d.categoria.size() > 0 && d.categoria.size() <= 40 &&
         d.get('descripcion', '') is string && d.get('descripcion', '').size() <= 300 &&
         d.precioCentavos is int &&
-        d.precioCentavos >= 0 && d.reglaCobro in ['unidad', 'hora', 'paquete'] &&
+        // v2.9: 'dia' cobra por días (alquiler); al cotizar se guarda la duración.
+        d.precioCentavos >= 0 && d.reglaCobro in ['unidad', 'hora', 'dia', 'paquete'] &&
         d.control in ['stock', 'produccion', 'ninguno'] &&
         (d.control != 'stock' || ('stockTotal' in d && d.stockTotal is int && d.stockTotal >= 0)) &&
         (!('stockTotal' in d) || (d.stockTotal is int && d.stockTotal >= 0)) &&
