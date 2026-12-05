@@ -293,10 +293,21 @@ test('pagos existentes no desaparecen; eventos terminales y sus gastos no se edi
   await assertFails(updateDoc(ref, { notas: 'Cambio' }));
   await assertFails(updateDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'), { montoCentavos: 600 }));
 });
-test('cotizaciones: Enviada, estado coherente con pagos y cliente actualizado en lote', async () => {
+test('cobro por día (DERCAS v2.9): Inventario acepta dia y los ítems guardan duracion', async () => {
+  const fs = db('a');
+  const inv = doc(fs, 'Negocios/a/Inventario/i');
+  await assertSucceeds(updateDoc(inv, { reglaCobro: 'dia' }));
+  await assertSucceeds(updateDoc(inv, { reglaCobro: 'hora' }));
+  await assertFails(updateDoc(inv, { reglaCobro: 'semana' }));
+  await assertFails(updateDoc(inv, { unidadCobro: 'dia' }));
+  const carpas = { inventarioId: 'i', nombre: 'Carpas', cantidad: 5, duracion: 2,
+    precioUnitarioCentavos: 1500, reglaCobro: 'dia', control: 'stock', subtotalCentavos: 15000 };
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a/Eventos/e'), { items: [carpas], totalCentavos: 15000 }));
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/i')));
+});test('cotizaciones: Enviada, estado coherente con pagos y cliente actualizado en lote', async () => {
   const fs = db('a');
   const ref = doc(fs, 'Negocios/a/Eventos/e');
-  const item = { inventarioId: 'i', nombre: 'Silla', cantidad: 2, horas: 0, precioUnitarioCentavos: 1275,
+  const item = { inventarioId: 'i', nombre: 'Silla', cantidad: 2, duracion: 1, precioUnitarioCentavos: 1275,
     reglaCobro: 'unidad', control: 'stock', subtotalCentavos: 2550 };
   await assertSucceeds(updateDoc(ref, { estado: 'enviado', items: [item] }));
   // Sin pagos no puede figurar como Reserva parcial ni Confirmado.
