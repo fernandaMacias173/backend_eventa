@@ -33,7 +33,10 @@ service cloud.firestore {
     // Tras el registro el dueño no puede reescribir estos campos.
     function negocioInmutableIntacto(nuevo, actual) {
       return nuevo.creadoEn == actual.creadoEn && nuevo.correo == actual.correo &&
-        nuevo.consentimientos == actual.consentimientos;
+        nuevo.consentimientos == actual.consentimientos &&
+        // Auditoría (DERCAS v2.19): solo el superadministrador la escribe.
+        nuevo.get('estadoActualizadoEn', null) == actual.get('estadoActualizadoEn', null) &&
+        nuevo.get('estadoActualizadoPor', null) == actual.get('estadoActualizadoPor', null);
     }
     // Logo comercial (DERCAS 22.1/22.2 v2.5): vacío, URL canónica del Worker o
     // secure_url de Cloudinary de la cuenta gfbufvrk cuyo archivo empieza por el uid.
@@ -51,7 +54,10 @@ service cloud.firestore {
     function negocioValido(d, id) {
       return campos(d, ['nombre', 'correo', 'telefono', 'logoPath', 'clausulas',
           'limiteProduccionDiario', 'umbralAmarillo', 'umbralRecurrente', 'umbralVip',
-          'estado', 'ultimoAcceso', 'consentimientos'], ['rubro', 'categorias']) &&
+          'estado', 'ultimoAcceso', 'consentimientos'],
+          ['rubro', 'categorias', 'estadoActualizadoEn', 'estadoActualizadoPor']) &&
+        d.get('estadoActualizadoEn', request.time) is timestamp &&
+        d.get('estadoActualizadoPor', '') is string &&
         d.nombre is string && d.correo is string && d.telefono is string &&
         logoValido(d.logoPath, id) && rubroValido(d) &&
         d.clausulas is list && d.limiteProduccionDiario is int && d.limiteProduccionDiario >= 0 &&
@@ -153,13 +159,19 @@ service cloud.firestore {
       allow read: if esAdmin() || (esDueno(uid) && resource.data.estado == 'activo');
       allow create: if esDueno(uid) && negocioValido(request.resource.data, uid) &&
         negocioCreadoConHoraServidor(request.resource.data) &&
-        request.resource.data.estado == 'activo';
+        request.resource.data.estado == 'activo' &&
+        !('estadoActualizadoEn' in request.resource.data) && !('estadoActualizadoPor' in request.resource.data);
       allow update: if
         (esDueno(uid) && resource.data.estado == 'activo' &&
           request.resource.data.estado == resource.data.estado && negocioValido(request.resource.data, uid) &&
           negocioInmutableIntacto(request.resource.data, resource.data)) ||
+        // Superadministrador: solo `estado`, con registro de auditoría obligatorio
+        // (DERCAS v2.19): quién (su uid) y cuándo (hora del servidor).
         (esAdmin() && request.resource.data.estado in ['activo', 'suspendido'] &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado']));
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['estado', 'estadoActualizadoEn', 'estadoActualizadoPor']) &&
+          request.resource.data.estadoActualizadoEn == request.time &&
+          request.resource.data.estadoActualizadoPor == request.auth.uid);
       allow delete: if false;
 
       match /Inventario/{id} {

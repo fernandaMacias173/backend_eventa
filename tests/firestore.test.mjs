@@ -184,20 +184,45 @@ test('suspensión bloquea documento, subcolecciones y Soporte; reactivación res
     await assertFails(deleteDoc(doc(fs, ruta)));
   }
   await assertFails(setDoc(doc(fs, 'Soporte/nuevo'), soporte('suspendido')));
-  await assertSucceeds(updateDoc(doc(db('admin', { admin: true }), 'Negocios/suspendido'), { estado: 'activo' }));
+  await assertSucceeds(updateDoc(doc(db('admin', { admin: true }), 'Negocios/suspendido'), auditoria('activo')));
   await assertSucceeds(getDoc(doc(fs, 'Negocios/suspendido')));
   await assertSucceeds(updateDoc(doc(fs, 'Negocios/suspendido/Clientes/c'), { notas: 'Reactivado' }));
 });
+// Cambio de estado del superadministrador con auditoría (DERCAS v2.19).
+const auditoria = (estado, por = 'admin') =>
+  ({ estado, estadoActualizadoEn: serverTimestamp(), estadoActualizadoPor: por });
 test('admin lee documentos/lista, solo cambia estado, no crea ni edita otros campos', async () => {
   const fs = db('admin', { admin: true });
   await assertSucceeds(getDocs(collection(fs, 'Negocios')));
   await assertSucceeds(getDoc(doc(fs, 'Negocios/suspendido')));
-  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a'), { estado: 'suspendido' }));
-  await assertFails(updateDoc(doc(fs, 'Negocios/a'), { estado: 'otro' }));
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a'), auditoria('suspendido')));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a'), auditoria('otro')));
   await assertFails(updateDoc(doc(fs, 'Negocios/a'), { nombre: 'Prohibido' }));
   await assertFails(updateDoc(doc(fs, 'Negocios/a'), { estado: 'activo', actualizadoEn: Timestamp.now() }));
   await assertFails(setDoc(doc(fs, 'Negocios/admin'), negocio()));
   await assertFails(getDocs(collection(db('a', { admin: false }), 'Negocios')));
+});
+test('v2.19 auditoría: el admin registra quién y cuándo; nadie la falsifica', async () => {
+  const fs = db('admin', { admin: true });
+  const ref = doc(fs, 'Negocios/a');
+  // Sin auditoría, con hora del cliente o suplantando a otro admin: rechazado.
+  await assertFails(updateDoc(ref, { estado: 'suspendido' }));
+  await assertFails(updateDoc(ref, { estado: 'suspendido', estadoActualizadoEn: Timestamp.now(), estadoActualizadoPor: 'admin' }));
+  await assertFails(updateDoc(ref, auditoria('suspendido', 'otro-admin')));
+  await assertFails(updateDoc(ref, { estado: 'suspendido', estadoActualizadoEn: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, auditoria('suspendido')));
+  await assertSucceeds(updateDoc(ref, auditoria('activo')));
+  const leido = (await getDoc(ref)).data();
+  assert.equal(leido.estadoActualizadoPor, 'admin');
+  assert.ok(leido.estadoActualizadoEn instanceof Timestamp);
+
+  // El dueño no crea, cambia ni borra la auditoría, pero sigue editando su perfil.
+  const duenio = doc(db('a'), 'Negocios/a');
+  await assertFails(updateDoc(duenio, { estadoActualizadoPor: 'a' }));
+  await assertFails(updateDoc(duenio, { estadoActualizadoEn: serverTimestamp() }));
+  await assertFails(updateDoc(duenio, { estadoActualizadoEn: deleteField(), estadoActualizadoPor: deleteField() }));
+  await assertSucceeds(updateDoc(duenio, { nombre: 'Nombre nuevo', actualizadoEn: serverTimestamp() }));
+  await assertFails(setDoc(doc(db('nuevo'), 'Negocios/nuevo'), { ...negocioNuevo(), estadoActualizadoPor: 'nuevo' }));
 });
 test('RN04: admin nunca subcolecciones incluso con uid coincidente', async () => {
   for (const fs of [db('admin', { admin: true }), db('a', { admin: true })]) {

@@ -11,7 +11,7 @@ import { getFirestore as dbAdmin, FieldValue } from 'firebase-admin/firestore';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
-  getFirestore, connectFirestoreEmulator, collection, doc, getDoc, getDocs, updateDoc, terminate,
+  getFirestore, connectFirestoreEmulator, collection, doc, getDoc, getDocs, updateDoc, terminate, serverTimestamp,
 } from 'firebase/firestore';
 import { asignarAdmin, revocarAdmin, verAdmin, ErrorSuperadmin } from '../scripts/superadmin.mjs';
 
@@ -40,6 +40,7 @@ async function sesion(correo, contrasena) {
   await signInWithEmailAndPassword(a, correo, contrasena);
   return {
     fs,
+    uid: a.currentUser.uid,
     claims: (await a.currentUser.getIdTokenResult(true)).claims,
     cerrar: async () => { await signOut(a); await terminate(fs); await deleteApp(app); },
   };
@@ -89,8 +90,11 @@ test('reglas reales: el superadmin administra negocios y Soporte, nunca subcolec
     assert.equal(s.claims.admin, true);
     const lista = await getDocs(collection(s.fs, 'Negocios'));
     assert.equal(lista.size, 2);
-    await updateDoc(doc(s.fs, 'Negocios/negocioB'), { estado: 'suspendido' });
-    await updateDoc(doc(s.fs, 'Negocios/negocioB'), { estado: 'activo' });
+    // Cambio de estado con auditoría obligatoria (DERCAS v2.19).
+    const auditoria = estado => ({ estado, estadoActualizadoEn: serverTimestamp(), estadoActualizadoPor: s.uid });
+    await assert.rejects(updateDoc(doc(s.fs, 'Negocios/negocioB'), { estado: 'suspendido' }));
+    await updateDoc(doc(s.fs, 'Negocios/negocioB'), auditoria('suspendido'));
+    await updateDoc(doc(s.fs, 'Negocios/negocioB'), auditoria('activo'));
     await assert.rejects(updateDoc(doc(s.fs, 'Negocios/negocioB'), { nombre: 'Otro' }));
     await assert.rejects(getDocs(collection(s.fs, 'Negocios/negocioA/Eventos')));
     assert.equal((await getDocs(collection(s.fs, 'Soporte'))).size, 1);
