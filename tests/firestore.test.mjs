@@ -470,3 +470,46 @@ test('v2.11 Soporte del dueño: clasificación opcional y validada; no puede mar
     await assertFails(setDoc(doc(fs, 'Soporte/malo'), { ...soporte(), ...malo }));
   }
 });
+
+// B4 (DERCAS 18, 22.1 y 23): control privado y bloqueo durable de escrituras.
+const eliminacion = estado => ({ estado, paso: 'subcolecciones', intentos: 1, solicitadaEn: ahora, actualizadoEn: ahora });
+async function marcarEliminacion(uid, estado) {
+  await entorno.withSecurityRulesDisabled(async c => setDoc(doc(c.firestore(), `Eliminaciones/${uid}`), eliminacion(estado)));
+}
+test('B4: nadie lee ni escribe Eliminaciones desde un cliente (dueño, admin ni anónimo)', async () => {
+  await marcarEliminacion('a', 'en_proceso');
+  for (const fs of [db('a'), db('admin', { admin: true }), entorno.unauthenticatedContext().firestore()]) {
+    await assertFails(getDoc(doc(fs, 'Eliminaciones/a')));
+    await assertFails(getDocs(collection(fs, 'Eliminaciones')));
+    await assertFails(setDoc(doc(fs, 'Eliminaciones/a'), eliminacion('fallida')));
+    await assertFails(deleteDoc(doc(fs, 'Eliminaciones/a')));
+  }
+  await assertFails(setDoc(doc(db('b'), 'Eliminaciones/b'), eliminacion('solicitada')));
+});
+test('B4: con eliminación en curso el dueño lee pero no escribe, ni sube Soporte ni se re-registra', async () => {
+  for (const estado of ['solicitada', 'en_proceso', 'completada']) {
+    await marcarEliminacion('a', estado);
+    const fs = db('a');
+    await assertSucceeds(getDoc(doc(fs, 'Negocios/a')));
+    for (const ruta of rutas) {
+      await assertSucceeds(getDoc(doc(fs, `Negocios/a/${ruta}`)));
+      await assertFails(updateDoc(doc(fs, `Negocios/a/${ruta}`), { actualizadoEn: serverTimestamp() }));
+      await assertFails(setDoc(doc(fs, `Negocios/a/${ruta}-nuevo`), datos(ruta, 'a')));
+    }
+    await assertFails(deleteDoc(doc(fs, 'Negocios/a/Clientes/c')));
+    await assertFails(updateDoc(doc(fs, 'Negocios/a'), { nombre: 'Otro', actualizadoEn: serverTimestamp() }));
+    await assertFails(setDoc(doc(fs, 'Soporte/nuevo-a'), soporte('a')));
+  }
+  // Re-registro tras borrar el documento, antes de eliminar Auth: rechazado.
+  await entorno.withSecurityRulesDisabled(async c => deleteDoc(doc(c.firestore(), 'Negocios/a')));
+  await assertFails(setDoc(doc(db('a'), 'Negocios/a'), negocioNuevo()));
+  // Otro negocio no se ve afectado.
+  await assertSucceeds(updateDoc(doc(db('b'), 'Negocios/b/Clientes/c'), { notas: 'Sigue igual' }));
+});
+test('B4: estado fallida reabre las escrituras del dueño (recuperación manual)', async () => {
+  await marcarEliminacion('a', 'fallida');
+  const fs = db('a');
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a/Clientes/c'), { notas: 'Recuperado' }));
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a'), { nombre: 'Recuperado', actualizadoEn: serverTimestamp() }));
+  await assertSucceeds(setDoc(doc(fs, 'Soporte/nuevo-a'), soporte('a')));
+});

@@ -12,6 +12,15 @@ service cloud.firestore {
       return esDueno(id) &&
         get(/databases/$(database)/documents/Negocios/$(id)).data.estado == 'activo';
     }
+    // B4 (DERCAS 18 y 22.1): mientras exista Eliminaciones/{uid} con estado
+    // distinto de `fallida`, el negocio no escribe (bloqueo durable). Leer sí.
+    function sinEliminacion(id) {
+      return !exists(/databases/$(database)/documents/Eliminaciones/$(id)) ||
+        get(/databases/$(database)/documents/Eliminaciones/$(id)).data.estado == 'fallida';
+    }
+    function duenoEscribe(id) {
+      return duenoActivo(id) && sinEliminacion(id);
+    }
     function campos(d, obligatorios, opcionales) {
       return d.keys().hasAll(obligatorios.concat(['creadoEn'])) &&
         d.keys().hasOnly(obligatorios.concat(opcionales).concat(['creadoEn', 'actualizadoEn'])) &&
@@ -157,12 +166,12 @@ service cloud.firestore {
     }
     match /Negocios/{uid} {
       allow read: if esAdmin() || (esDueno(uid) && resource.data.estado == 'activo');
-      allow create: if esDueno(uid) && negocioValido(request.resource.data, uid) &&
+      allow create: if esDueno(uid) && sinEliminacion(uid) && negocioValido(request.resource.data, uid) &&
         negocioCreadoConHoraServidor(request.resource.data) &&
         request.resource.data.estado == 'activo' &&
         !('estadoActualizadoEn' in request.resource.data) && !('estadoActualizadoPor' in request.resource.data);
       allow update: if
-        (esDueno(uid) && resource.data.estado == 'activo' &&
+        (esDueno(uid) && resource.data.estado == 'activo' && sinEliminacion(uid) &&
           request.resource.data.estado == resource.data.estado && negocioValido(request.resource.data, uid) &&
           negocioInmutableIntacto(request.resource.data, resource.data)) ||
         // Superadministrador: solo `estado`, con registro de auditoría obligatorio
@@ -175,40 +184,44 @@ service cloud.firestore {
       allow delete: if false;
 
       match /Inventario/{id} {
-        allow read, delete: if duenoActivo(uid);
-        allow create, update: if duenoActivo(uid) && inventarioValido(request.resource.data, uid, id);
+        allow read: if duenoActivo(uid);
+        allow delete: if duenoEscribe(uid);
+        allow create, update: if duenoEscribe(uid) && inventarioValido(request.resource.data, uid, id);
       }
       match /Clientes/{id} {
-        allow read, delete: if duenoActivo(uid);
-        allow create, update: if duenoActivo(uid) && clienteValido(request.resource.data);
+        allow read: if duenoActivo(uid);
+        allow delete: if duenoEscribe(uid);
+        allow create, update: if duenoEscribe(uid) && clienteValido(request.resource.data);
       }
       match /Eventos/{id} {
         allow read: if duenoActivo(uid);
-        allow create: if duenoActivo(uid) && eventoValido(request.resource.data);
+        allow create: if duenoEscribe(uid) && eventoValido(request.resource.data);
         // No se eliminan pagos: conservación por pertenencia, sin límite artificial de lista.
-        allow update: if duenoActivo(uid) && eventoValido(request.resource.data) &&
+        allow update: if duenoEscribe(uid) && eventoValido(request.resource.data) &&
           !(resource.data.estado in ['finalizado', 'cancelado']) &&
           request.resource.data.pagos.hasAll(resource.data.pagos) &&
           request.resource.data.pagos.size() >= resource.data.pagos.size();
-        allow delete: if duenoActivo(uid) && resource.data.pagos.size() == 0 &&
+        allow delete: if duenoEscribe(uid) && resource.data.pagos.size() == 0 &&
           !(resource.data.estado in ['finalizado', 'cancelado']);
         match /Gastos/{gastoId} {
           allow read: if duenoActivo(uid);
-          allow create, update: if duenoActivo(uid) && gastoValido(request.resource.data) &&
+          allow create, update: if duenoEscribe(uid) && gastoValido(request.resource.data) &&
             !(get(/databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)).data.estado
               in ['finalizado', 'cancelado']);
-          allow delete: if duenoActivo(uid) &&
+          allow delete: if duenoEscribe(uid) &&
             !(get(/databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)).data.estado
               in ['finalizado', 'cancelado']);
         }
       }
       match /Portafolio/{id} {
-        allow read, delete: if duenoActivo(uid);
-        allow create, update: if duenoActivo(uid) && portafolioValido(request.resource.data, uid, id);
+        allow read: if duenoActivo(uid);
+        allow delete: if duenoEscribe(uid);
+        allow create, update: if duenoEscribe(uid) && portafolioValido(request.resource.data, uid, id);
       }
       match /Recordatorios/{id} {
-        allow read, delete: if duenoActivo(uid);
-        allow create, update: if duenoActivo(uid) && recordatorioValido(request.resource.data);
+        allow read: if duenoActivo(uid);
+        allow delete: if duenoEscribe(uid);
+        allow create, update: if duenoEscribe(uid) && recordatorioValido(request.resource.data);
       }
     }
     // Soporte (DERCAS 7.4, 22.1 y v2.11). Tipos de todos los campos; los
@@ -246,10 +259,15 @@ service cloud.firestore {
     }
     // Ticket del dueño autenticado y activo: contacto y clasificación opcionales.
     function soporteDueno(d) {
-      return 'negocioId' in d && duenoActivo(d.negocioId) && soporteNuevo(d) &&
+      return 'negocioId' in d && duenoEscribe(d.negocioId) && soporteNuevo(d) &&
         d.get('origen', 'app_autenticada') == 'app_autenticada' &&
         (!('correoContacto' in d) || texto(d.correoContacto, 5, 100)) &&
         (!('telefonoContacto' in d) || texto(d.telefonoContacto, 7, 20));
+    }
+    // B4 (DERCAS 22.1 v2.19): control privado del borrado total, sin datos
+    // personales. Solo el Worker (credenciales de servidor) la crea y avanza.
+    match /Eliminaciones/{uid} {
+      allow read, write: if false;
     }
     match /Soporte/{id} {
       allow create: if soportePreLogin(request.resource.data) || soporteDueno(request.resource.data);
