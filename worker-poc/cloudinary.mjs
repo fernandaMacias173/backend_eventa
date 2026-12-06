@@ -87,3 +87,27 @@ export function crearSubidaCloudinary({ cloudName, apiKey, apiSecret, preset, so
     } catch { throw new ErrorHttp(502); }
   };
 }
+
+// B4 (DERCAS 18 y 22.2): borrado por prefijo con la Admin API de Cloudinary
+// (credenciales solo del Worker). Prefijos derivados del uid validado por el
+// handler; nunca vienen del cliente. Devuelve `parcial` si quedan recursos.
+export function crearBorradoCloudinary({ cloudName, apiKey, apiSecret, solicitar = fetch }) {
+  configurar({ cloudName, apiKey, apiSecret });
+  const autorizacion = `Basic ${btoa(`${apiKey}:${apiSecret}`)}`;
+  return async ({ tipo, prefijo }) => {
+    if (!['upload', 'authenticated'].includes(tipo) ||
+        !/^(eventaflex\/(logos|catalogo)\/[A-Za-z0-9_-]{1,128}_|negocios\/[A-Za-z0-9_-]{1,128}\/)$/.test(prefijo)) {
+      throw new ErrorHttp(403);
+    }
+    try {
+      const query = new URLSearchParams({ prefix: prefijo, invalidate: 'true' });
+      const r = await solicitar(`https://api.cloudinary.com/v1_1/${cloudName}/resources/image/${tipo}?${query}`, {
+        method: 'DELETE', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(10000),
+        headers: { Authorization: autorizacion },
+      });
+      if (r.status !== 200) { await r.body?.cancel(); throw new ErrorHttp(502); }
+      const datos = await r.json();
+      return { parcial: datos.partial === true };
+    } catch { throw new ErrorHttp(502); }
+  };
+}

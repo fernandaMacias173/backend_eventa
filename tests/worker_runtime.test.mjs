@@ -19,6 +19,16 @@ test('bundle workerd local: bootstrap503, auth401 y preflight204 sin red exterio
     const r = await cerrado.dispatchFetch('https://worker.invalid/negocios/negocioA/logo/logo.png');
     assert.equal(r.status, 503);
     assert.equal(r.headers.get('Cache-Control'), 'private, no-store');
+    // B4: sin cuenta de servicio configurada, el borrado falla cerrado y sin red.
+    const b4 = await cerrado.dispatchFetch('https://worker.invalid/cuenta/eliminar', {
+      method: 'POST', headers: { Authorization: 'Bearer x.y.z' } });
+    assert.equal(b4.status, 503);
+    assert.equal(b4.headers.get('Cache-Control'), 'private, no-store');
+    // Solo apps móviles: con Origin (navegador) o consulta, rechazado.
+    for (const [url, headers] of [['https://worker.invalid/cuenta/eliminar', { Origin: 'https://flutter.invalid' }],
+      ['https://worker.invalid/cuenta/eliminar?x=1', {}]]) {
+      assert.equal((await cerrado.dispatchFetch(url, { method: 'POST', headers })).status, 403);
+    }
   } finally { await cerrado.dispose(); }
   const configurado = new Miniflare(convertV4MiniflareOptions({ ...comunes, bindings: {
     ORIGEN_PUBLICO: 'https://worker.invalid', ORIGENES_WEB: '["https://flutter.invalid"]',

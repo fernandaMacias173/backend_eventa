@@ -1,6 +1,9 @@
 import { crearVerificadorFirebase } from '../worker-poc/claves_firebase.mjs';
 import { crearConsultaEstado, crearPocLogo } from '../worker-poc/logo.mjs';
-import { crearLecturaCloudinary, crearSubidaCloudinary } from '../worker-poc/cloudinary.mjs';
+import { crearBorradoCloudinary, crearLecturaCloudinary, crearSubidaCloudinary } from '../worker-poc/cloudinary.mjs';
+import { crearEliminacion } from '../worker-poc/eliminacion.mjs';
+import { crearFirebaseAdmin } from '../worker-poc/firebase_admin.mjs';
+import { crearTokenServicio } from '../worker-poc/google_oauth.mjs';
 
 function origen(valor, permitirLocal = false) {
   if (typeof valor !== 'string' || !valor) throw new Error('Origen pendiente');
@@ -15,11 +18,36 @@ function respuestaError(estado) {
 }
 
 export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
-  let proyectoAnterior, verificarToken;
+  let proyectoAnterior, verificarToken, tokenServicio, correoServicio;
+  function verificador(env) {
+    if (!verificarToken || proyectoAnterior !== env.FIREBASE_PROJECT_ID) {
+      verificarToken = crearVerificadorFirebase({ proyecto: env.FIREBASE_PROJECT_ID, solicitar, ahora });
+      proyectoAnterior = env.FIREBASE_PROJECT_ID;
+    }
+    return verificarToken;
+  }
+  // B4: borrado total (DERCAS 18 y 24). Solo apps móviles: sin CORS.
+  async function eliminarCuenta(request, env) {
+    if (!tokenServicio || correoServicio !== env.FIREBASE_SA_CORREO) {
+      tokenServicio = crearTokenServicio({ correo: env.FIREBASE_SA_CORREO, clavePrivada: env.FIREBASE_SA_CLAVE, solicitar, ahora });
+      correoServicio = env.FIREBASE_SA_CORREO;
+    }
+    const admin = crearFirebaseAdmin({ proyecto: env.FIREBASE_PROJECT_ID, obtenerToken: tokenServicio, solicitar });
+    const borrarImagenes = crearBorradoCloudinary({ cloudName: env.CLOUDINARY_CLOUD_NAME,
+      apiKey: env.CLOUDINARY_API_KEY, apiSecret: env.CLOUDINARY_API_SECRET, solicitar });
+    return crearEliminacion({ verificarToken: verificador(env), admin, borrarImagenes,
+      ahora: () => ahora() / 1000 })(request);
+  }
   return {
     async fetch(request, env) {
       let respuesta, origenPermitido;
       try {
+        // B4 (apps móviles, sin Origin): no depende de la configuración del logo.
+        const ruta = new URL(request.url);
+        if (ruta.pathname === '/cuenta/eliminar') {
+          if (ruta.search || ruta.hash || request.headers.get('Origin') !== null) return finalizar(respuestaError(403));
+          return finalizar(await eliminarCuenta(request, env));
+        }
         const origenPublico = origen(env.ORIGEN_PUBLICO);
         const lista = JSON.parse(env.ORIGENES_WEB ?? '[]');
         if (!Array.isArray(lista) || lista.length > 20) throw new Error('CORS invalido');
@@ -45,10 +73,7 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
           const config = { cloudName: env.CLOUDINARY_CLOUD_NAME, apiKey: env.CLOUDINARY_API_KEY,
             apiSecret: env.CLOUDINARY_API_SECRET, preset: env.CLOUDINARY_UPLOAD_PRESET, solicitar, ahora: () => ahora() / 1000 };
           const obtenerLogo = crearLecturaCloudinary(config), subirLogo = crearSubidaCloudinary(config);
-          if (!verificarToken || proyectoAnterior !== env.FIREBASE_PROJECT_ID) {
-            verificarToken = crearVerificadorFirebase({ proyecto: env.FIREBASE_PROJECT_ID, solicitar, ahora });
-            proyectoAnterior = env.FIREBASE_PROJECT_ID;
-          }
+          verificador(env);
           const consultarEstado = crearConsultaEstado({ proyecto: env.FIREBASE_PROJECT_ID, solicitar });
           respuesta = await crearPocLogo({ verificarToken, consultarEstado, obtenerLogo, subirLogo, origenPublico })(request);
         }
