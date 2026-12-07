@@ -513,3 +513,42 @@ test('B4: estado fallida reabre las escrituras del dueño (recuperación manual)
   await assertSucceeds(updateDoc(doc(fs, 'Negocios/a'), { nombre: 'Recuperado', actualizadoEn: serverTimestamp() }));
   await assertSucceeds(setDoc(doc(fs, 'Soporte/nuevo-a'), soporte('a')));
 });
+
+// v2.21 (DERCAS 22.1 y 23): alertas de intentos fallidos. Solo el Worker las
+// crea; el superadmin las lee y las atiende borrando el correo.
+const alerta = () => ({ correo: 'intento@ejemplo.test', tipoAcceso: 'app_dueno_negocio', estado: 'pendiente',
+  reportes: 1, creadaEn: ahora, actualizadaEn: ahora });
+const atender = uid => ({ estado: 'atendida', correo: '', atendidaEn: serverTimestamp(), atendidaPor: uid });
+async function sembrarAlerta(id = 'x') {
+  await entorno.withSecurityRulesDisabled(async c => setDoc(doc(c.firestore(), `AlertasSeguridad/${id}`), alerta()));
+}
+test('v2.21: AlertasSeguridad solo la lee el admin; dueños y anónimos no leen, crean ni borran', async () => {
+  await sembrarAlerta();
+  const admin = db('admin', { admin: true });
+  await assertSucceeds(getDoc(doc(admin, 'AlertasSeguridad/x')));
+  await assertSucceeds(getDocs(collection(admin, 'AlertasSeguridad')));
+  await assertFails(setDoc(doc(admin, 'AlertasSeguridad/nueva'), alerta()));
+  await assertFails(deleteDoc(doc(admin, 'AlertasSeguridad/x')));
+  for (const fs of [db('a'), entorno.unauthenticatedContext().firestore()]) {
+    await assertFails(getDoc(doc(fs, 'AlertasSeguridad/x')));
+    await assertFails(getDocs(collection(fs, 'AlertasSeguridad')));
+    await assertFails(setDoc(doc(fs, 'AlertasSeguridad/y'), alerta()));
+    await assertFails(updateDoc(doc(fs, 'AlertasSeguridad/x'), atender('a')));
+    await assertFails(deleteDoc(doc(fs, 'AlertasSeguridad/x')));
+  }
+});
+test('v2.21: el admin atiende borrando el correo, con su uid y la hora del servidor; nada más', async () => {
+  await sembrarAlerta();
+  const admin = db('admin', { admin: true });
+  const ref = doc(admin, 'AlertasSeguridad/x');
+  // Sin borrar el correo, con otro uid, con reloj del cliente o tocando otros campos: rechazado.
+  await assertFails(updateDoc(ref, { ...atender('admin'), correo: 'intento@ejemplo.test' }));
+  await assertFails(updateDoc(ref, atender('otro')));
+  await assertFails(updateDoc(ref, { ...atender('admin'), atendidaEn: ahora }));
+  await assertFails(updateDoc(ref, { ...atender('admin'), reportes: 0 }));
+  await assertFails(updateDoc(ref, { ...atender('admin'), estado: 'pendiente' }));
+  await assertSucceeds(updateDoc(ref, atender('admin')));
+  // Una vez atendida no se reabre ni se vuelve a editar.
+  await assertFails(updateDoc(ref, { estado: 'pendiente' }));
+  await assertFails(updateDoc(ref, atender('admin')));
+});

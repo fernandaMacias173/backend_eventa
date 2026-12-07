@@ -1,6 +1,7 @@
 import { crearVerificadorFirebase } from '../worker-poc/claves_firebase.mjs';
 import { crearConsultaEstado, crearPocLogo } from '../worker-poc/logo.mjs';
 import { crearBorradoCloudinary, crearLecturaCloudinary, crearSubidaCloudinary } from '../worker-poc/cloudinary.mjs';
+import { crearAlertaIntentos } from '../worker-poc/alertas.mjs';
 import { crearEliminacion } from '../worker-poc/eliminacion.mjs';
 import { crearFirebaseAdmin } from '../worker-poc/firebase_admin.mjs';
 import { crearTokenServicio } from '../worker-poc/google_oauth.mjs';
@@ -26,13 +27,37 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
     }
     return verificarToken;
   }
-  // B4: borrado total (DERCAS 18 y 24). Solo apps móviles: sin CORS.
-  async function eliminarCuenta(request, env) {
+  function adminFirebase(env) {
     if (!tokenServicio || correoServicio !== env.FIREBASE_SA_CORREO) {
       tokenServicio = crearTokenServicio({ correo: env.FIREBASE_SA_CORREO, clavePrivada: env.FIREBASE_SA_CLAVE, solicitar, ahora });
       correoServicio = env.FIREBASE_SA_CORREO;
     }
-    const admin = crearFirebaseAdmin({ proyecto: env.FIREBASE_PROJECT_ID, obtenerToken: tokenServicio, solicitar });
+    return crearFirebaseAdmin({ proyecto: env.FIREBASE_PROJECT_ID, obtenerToken: tokenServicio, solicitar });
+  }
+  // v2.21: alerta de intentos fallidos. La app móvil llega sin Origin; el
+  // panel web, desde un origen de ORIGENES_WEB (con preflight CORS).
+  async function alertaIntentos(request, env) {
+    const solicitante = request.headers.get('Origin');
+    let permitido;
+    if (solicitante !== null) {
+      const lista = JSON.parse(env.ORIGENES_WEB ?? '[]');
+      if (!Array.isArray(lista) || lista.length > 20) throw new Error('CORS invalido');
+      if (!new Set(lista.map(valor => origen(valor, true))).has(solicitante)) return finalizar(respuestaError(403));
+      permitido = solicitante;
+    }
+    if (request.method === 'OPTIONS') {
+      const headers = (request.headers.get('Access-Control-Request-Headers') ?? '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+      if (!permitido || request.headers.get('Access-Control-Request-Method') !== 'POST' ||
+          headers.some(h => h !== 'content-type')) return finalizar(respuestaError(403));
+      return finalizar(new Response(null, { status: 204, headers: {
+        'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' } }), permitido);
+    }
+    const limitar = env.LIMITE_ALERTAS ? opciones => env.LIMITE_ALERTAS.limit(opciones) : undefined;
+    return finalizar(await crearAlertaIntentos({ admin: adminFirebase(env), limitar, ahora: () => ahora() / 1000 })(request), permitido);
+  }
+  // B4: borrado total (DERCAS 18 y 24). Solo apps móviles: sin CORS.
+  async function eliminarCuenta(request, env) {
+    const admin = adminFirebase(env);
     const borrarImagenes = crearBorradoCloudinary({ cloudName: env.CLOUDINARY_CLOUD_NAME,
       apiKey: env.CLOUDINARY_API_KEY, apiSecret: env.CLOUDINARY_API_SECRET, solicitar });
     return crearEliminacion({ verificarToken: verificador(env), admin, borrarImagenes,
@@ -47,6 +72,10 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
         if (ruta.pathname === '/cuenta/eliminar') {
           if (ruta.search || ruta.hash || request.headers.get('Origin') !== null) return finalizar(respuestaError(403));
           return finalizar(await eliminarCuenta(request, env));
+        }
+        if (ruta.pathname === '/seguridad/alerta-intentos') {
+          if (ruta.search || ruta.hash) return finalizar(respuestaError(404));
+          return await alertaIntentos(request, env);
         }
         const origenPublico = origen(env.ORIGEN_PUBLICO);
         const lista = JSON.parse(env.ORIGENES_WEB ?? '[]');
