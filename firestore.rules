@@ -269,6 +269,21 @@ service cloud.firestore {
     match /Eliminaciones/{uid} {
       allow read, write: if false;
     }
+    // v2.21 (DERCAS 22.1): alertas de intentos fallidos de acceso. Solo el
+    // Worker las crea (credenciales de servidor). El superadmin las lee y las
+    // marca como atendidas; al atenderlas se borra el correo (LOPDP) y queda
+    // registro de quién y cuándo. Nadie las borra.
+    match /AlertasSeguridad/{id} {
+      allow read: if esAdmin();
+      allow create, delete: if false;
+      allow update: if esAdmin() && resource.data.estado == 'pendiente' &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['estado', 'correo', 'atendidaEn', 'atendidaPor']) &&
+        request.resource.data.estado == 'atendida' &&
+        request.resource.data.correo == '' &&
+        request.resource.data.atendidaEn == request.time &&
+        request.resource.data.atendidaPor == request.auth.uid;
+    }
     match /Soporte/{id} {
       allow create: if soportePreLogin(request.resource.data) || soporteDueno(request.resource.data);
       // Nadie sin sesión lee: solo el superadmin y el dueño de sus propios tickets.
