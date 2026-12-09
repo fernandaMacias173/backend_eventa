@@ -369,6 +369,21 @@ test('coordenadas opcionales, dinero entero y gastos ayudante válidos', async (
   await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/ay'),
     { ...gasto(), tipo: 'ayudante', nombreAyudante: 'Persona sintetica' }));
 });
+test('v2.24 VIP manual: booleano opcional; marcado exige categoría vip; desmarcar lo quita', async () => {
+  const ref = doc(db('a'), 'Negocios/a/Clientes/c');
+  await assertSucceeds(updateDoc(ref, { esVipManual: true, categoria: 'vip' }));
+  // Desmarcado: se borra el campo y la categoría vuelve a la automática.
+  await assertSucceeds(updateDoc(ref, { esVipManual: deleteField(), categoria: 'nuevo' }));
+  await assertSucceeds(updateDoc(ref, { esVipManual: false }));
+  for (const cambio of [{ esVipManual: true, categoria: 'nuevo' }, { esVipManual: 'si', categoria: 'vip' },
+    { esVipManual: 1, categoria: 'vip' }]) {
+    await assertFails(updateDoc(ref, cambio));
+  }
+  const nuevo = doc(db('a'), 'Negocios/a/Clientes/vip');
+  await assertSucceeds(setDoc(nuevo, { ...cliente(), categoria: 'vip', esVipManual: true }));
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Clientes/vip')));
+  await assertSucceeds(deleteDoc(nuevo));
+});
 test('v2.23 envío: cortesía o cobrado con concepto; tipos y límites; método de pago en pagos', async () => {
   const fs = db('a');
   const ruta = 'Negocios/a/Eventos/e';
