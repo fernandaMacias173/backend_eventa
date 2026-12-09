@@ -369,6 +369,29 @@ test('coordenadas opcionales, dinero entero y gastos ayudante válidos', async (
   await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/ay'),
     { ...gasto(), tipo: 'ayudante', nombreAyudante: 'Persona sintetica' }));
 });
+test('v2.23 envío: cortesía o cobrado con concepto; tipos y límites; método de pago en pagos', async () => {
+  const fs = db('a');
+  const ruta = 'Negocios/a/Eventos/e';
+  // Opcional: un evento sin envío sigue siendo válido (eventos anteriores).
+  await assertSucceeds(setDoc(doc(fs, ruta), evento()));
+  await assertSucceeds(setDoc(doc(fs, ruta), { ...evento(), envioGratis: true, costoEnvioCentavos: 0, conceptoEnvio: '' }));
+  await assertSucceeds(setDoc(doc(fs, ruta), { ...evento(), envioGratis: false, costoEnvioCentavos: 1500,
+    conceptoEnvio: 'Zona urbana Chone', totalCentavos: 4050 }));
+  await assertSucceeds(setDoc(doc(fs, ruta), { ...evento(), estado: 'reservaParcial', totalPagadoCentavos: 1000,
+    pagos: [{ id: 'p1', montoCentavos: 1000, fecha: ahora, nota: '', metodoPago: 'transferencia' }] }));
+  for (const malo of [
+    { envioGratis: true, costoEnvioCentavos: 500, conceptoEnvio: 'Cortesia con monto' },
+    { costoEnvioCentavos: 500, conceptoEnvio: '' },
+    { costoEnvioCentavos: -1, conceptoEnvio: 'Negativo' },
+    { costoEnvioCentavos: 5.5, conceptoEnvio: 'Decimal' },
+    { costoEnvioCentavos: 100000001, conceptoEnvio: 'Excesivo' },
+    { costoEnvioCentavos: 500, conceptoEnvio: 'x'.repeat(81) },
+    { envioGratis: 'si' },
+    { costoEnvio: 500 },
+  ]) {
+    await assertFails(setDoc(doc(fs, ruta), { ...evento(), ...malo }));
+  }
+});
 test('rutas desconocidas y consultas collectionGroup denegadas', async () => {
   for (const fs of [db('a'), db('admin', { admin: true })]) {
     for (const ruta of ['Otra/x', 'Negocios/a/Otra/x', 'Negocios/a/Clientes/c/Privado/x', 'Negocios/a/Gastos/g']) {
