@@ -282,6 +282,19 @@ test('catálogo: descripcion opcional, foto Cloudinary propia, límites y CRUD d
   await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/nuevo')));
   await assertSucceeds(deleteDoc(doc(db('a'), 'Negocios/a/Inventario/nuevo')));
 });
+test('combos (v2.26): hasta 2 fotos extra propias; más, vacías o ajenas se rechazan', async () => {
+  const ref = doc(db('a'), 'Negocios/a/Inventario/i');
+  const url = (n) => `https://res.cloudinary.com/gfbufvrk/image/upload/v1/eventaflex/catalogo/a_cat_${n}.jpg`;
+  await assertSucceeds(updateDoc(ref, { categoria: 'Combos', fotoPath: url(1), fotosExtra: [url(2), url(3)] }));
+  await assertSucceeds(updateDoc(ref, { fotosExtra: [url(4)] }));
+  await assertSucceeds(updateDoc(ref, { fotosExtra: deleteField() }));
+  for (const fotosExtra of [[url(2), url(3), url(4)], [''], 'texto', [5],
+    ['https://res.cloudinary.com/gfbufvrk/image/upload/v1/b_cat_1.jpg'],
+    [url(2), 'https://evil.example/a_cat_1.jpg']]) {
+    await assertFails(updateDoc(ref, { fotosExtra }));
+  }
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/i')));
+});
 test('clientes: correo y cédula/RUC opcionales, WhatsApp internacional y límites', async () => {
   const ref = doc(db('a'), 'Negocios/a/Clientes/c');
   await assertSucceeds(updateDoc(ref, { correo: 'ana@correo.ec', identificacion: '1312345678',
@@ -589,4 +602,64 @@ test('v2.21: el admin atiende borrando el correo, con su uid y la hora del servi
   // Una vez atendida no se reabre ni se vuelve a editar.
   await assertFails(updateDoc(ref, { estado: 'pendiente' }));
   await assertFails(updateDoc(ref, atender('admin')));
+});
+
+test('v2.27: Recuperaciones y BloqueosAcceso son privadas; AuditoriaSoporte solo la lee el admin', async () => {
+  await entorno.withSecurityRulesDisabled(async c => {
+    const fs = c.firestore();
+    await setDoc(doc(fs, 'Recuperaciones/a'), { codigoHash: 'x', intentos: 0 });
+    await setDoc(doc(fs, `BloqueosAcceso/${'b'.repeat(40)}`), { tipoAcceso: 'app_dueno_negocio' });
+    await setDoc(doc(fs, 'AuditoriaSoporte/r1'), { accion: 'desbloquear', negocioId: 'a', adminUid: 'super' });
+  });
+  const admin = db('super', { admin: true }), dueno = db('a'), anonimo = entorno.unauthenticatedContext().firestore();
+  for (const fs of [admin, dueno, anonimo]) {
+    await assertFails(getDoc(doc(fs, 'Recuperaciones/a')));
+    await assertFails(setDoc(doc(fs, 'Recuperaciones/a'), { codigoHash: 'y' }));
+    await assertFails(getDoc(doc(fs, `BloqueosAcceso/${'b'.repeat(40)}`)));
+    await assertFails(setDoc(doc(fs, `BloqueosAcceso/${'c'.repeat(40)}`), { tipoAcceso: 'panel_admin' }));
+    await assertFails(setDoc(doc(fs, 'AuditoriaSoporte/r2'), { accion: 'correo' }));
+    await assertFails(deleteDoc(doc(fs, 'AuditoriaSoporte/r1')));
+  }
+  await assertSucceeds(getDoc(doc(admin, 'AuditoriaSoporte/r1')));
+  await assertFails(getDoc(doc(dueno, 'AuditoriaSoporte/r1')));
+});
+
+test('v2.27: resincronizarEn lo pone solo el Worker; el dueño sigue guardando su perfil sin tocarlo', async () => {
+  await entorno.withSecurityRulesDisabled(async c => updateDoc(doc(c.firestore(), 'Negocios/a'), { resincronizarEn: ahora }));
+  const dueno = db('a'), admin = db('super', { admin: true });
+  await assertSucceeds(updateDoc(doc(dueno, 'Negocios/a'), { nombre: 'Nuevo nombre sintetico' }));
+  await assertFails(updateDoc(doc(dueno, 'Negocios/a'), { resincronizarEn: serverTimestamp() }));
+  await assertFails(updateDoc(doc(dueno, 'Negocios/a'), { resincronizarEn: deleteField() }));
+  await assertFails(updateDoc(doc(dueno, 'Negocios/b'), { resincronizarEn: serverTimestamp() }));
+  await assertFails(updateDoc(doc(admin, 'Negocios/a'), { resincronizarEn: serverTimestamp() }));
+});
+
+test('v2.27: reporte técnico con subtipo solo en la categoría técnica', async () => {
+  const dueno = db('a');
+  const base = { ...soporte('a'), categoria: 'tecnico', prioridad: 'critica', mensaje: 'La agenda no sincroniza desde ayer.' };
+  for (const subtipo of ['sincronizacion', 'almacenamiento', 'red', 'otro']) {
+    await assertSucceeds(addDoc(collection(dueno, 'Soporte'), { ...base, subtipo }));
+  }
+  await assertFails(addDoc(collection(dueno, 'Soporte'), { ...base, subtipo: 'virus' }));
+  await assertFails(addDoc(collection(dueno, 'Soporte'), { ...base, categoria: 'cobro', subtipo: 'red' }));
+  // El admin responde un reporte con subtipo sin alterarlo.
+  const ref = await addDoc(collection(dueno, 'Soporte'), { ...base, subtipo: 'red' });
+  const admin = db('super', { admin: true });
+  await assertSucceeds(updateDoc(doc(admin, ref.path), { estado: 'respondido', respuesta: 'Revisa tu señal.', respondidoEn: serverTimestamp() }));
+  await assertFails(updateDoc(doc(admin, ref.path), { subtipo: 'otro' }));
+});
+
+test('v2.27: origen recuperacion_whatsapp solo lo crea el Worker; el admin lo responde', async () => {
+  const intento = { ...soporte('a'), categoria: 'acceso', prioridad: 'critica', origen: 'recuperacion_whatsapp',
+    mensaje: 'Pide un codigo de recuperacion por WhatsApp.' };
+  await assertFails(addDoc(collection(db('a'), 'Soporte'), intento));
+  const { negocioId, ...sinNegocio } = intento;
+  assert.equal(negocioId, 'a');
+  await assertFails(addDoc(collection(entorno.unauthenticatedContext().firestore(), 'Soporte'),
+    { ...sinNegocio, correoContacto: 'x@ejemplo.test', telefonoContacto: '+593990000000' }));
+  await entorno.withSecurityRulesDisabled(async c => setDoc(doc(c.firestore(), 'Soporte/rw1'), { ...intento, creadoEn: ahora, actualizadoEn: ahora }));
+  const admin = db('super', { admin: true });
+  await assertSucceeds(updateDoc(doc(admin, 'Soporte/rw1'), { estado: 'respondido', respuesta: 'Te enviamos tu codigo.', respondidoEn: serverTimestamp() }));
+  // El dueño ve su solicitud en el historial de la app.
+  await assertSucceeds(getDoc(doc(db('a'), 'Soporte/rw1')));
 });

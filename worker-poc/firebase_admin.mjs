@@ -2,7 +2,8 @@
 // Toolkit por REST. Estas APIs OMITEN las reglas: quien las usa (eliminacion.mjs)
 // reproduce explícitamente propietario, suspensión, admin y bloqueo.
 // No es una API general: solo leer/escribir el control, listar descendientes de
-// un negocio, buscar su Soporte, borrar documentos y borrar su usuario.
+// un negocio, buscar su Soporte, borrar documentos y borrar su usuario; desde
+// v2.27, buscar y actualizar un usuario para el soporte remoto (soporte_remoto.mjs).
 import { ErrorHttp } from './token.mjs';
 
 const UID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -91,6 +92,63 @@ export function crearFirebaseAdmin({
       });
       if (estado !== 200 || !Array.isArray(datos)) throw new ErrorHttp(503);
       return datos.map(x => x.document?.name).filter(Boolean);
+    },
+
+    /**
+     * v2.27: hasta `limite` negocios cuyo `telefono` es exactamente alguna de
+     * las `variantes` (máximo 10, límite de `IN`). Devuelve uid y campos.
+     */
+    async negociosPorTelefono(variantes, limite = 2) {
+      if (!Array.isArray(variantes) || !variantes.length || variantes.length > 10 ||
+          variantes.some(v => typeof v !== 'string' || !v || v.length > 20)) throw new ErrorHttp(400);
+      const { estado, datos } = await llamar(`${firestoreBase}/v1/${raiz}:runQuery`, {
+        method: 'POST',
+        cuerpo: { structuredQuery: {
+          from: [{ collectionId: 'Negocios' }],
+          where: { fieldFilter: { field: { fieldPath: 'telefono' }, op: 'IN',
+            value: { arrayValue: { values: variantes.map(v => ({ stringValue: v })) } } } },
+          limit: limite,
+        } },
+      });
+      if (estado !== 200 || !Array.isArray(datos)) throw new ErrorHttp(503);
+      return datos.filter(x => x.document?.name).map(x => ({
+        uid: x.document.name.split('/').pop(), campos: x.document.fields ?? {},
+      }));
+    },
+
+    /**
+     * v2.27 (soporte remoto): usuario de Auth por uid o por correo, o null.
+     * Solo lo que el Worker necesita decidir: uid, correo, admin y si está deshabilitado.
+     */
+    async buscarUsuario({ uid, correo }) {
+      if (uid !== undefined && !UID.test(uid)) throw new ErrorHttp(400);
+      const cuerpo = uid !== undefined ? { localId: [uid] } : { email: [correo] };
+      const { estado, datos } = await llamar(`${authBase}/v1/projects/${proyecto}/accounts:lookup`, {
+        method: 'POST', cuerpo,
+      });
+      if (estado !== 200) throw new ErrorHttp(503);
+      const u = datos.users?.[0];
+      if (!u?.localId) return null;
+      let claims = {};
+      try { claims = u.customAttributes ? JSON.parse(u.customAttributes) : {}; } catch { claims = {}; }
+      return { uid: u.localId, correo: u.email ?? '', admin: claims?.admin === true, deshabilitado: u.disabled === true };
+    },
+
+    /**
+     * v2.27: cambia contraseña o correo del usuario. `validSince` cierra las
+     * sesiones abiertas. Devuelve true, o 'correo_en_uso' si el correo ya
+     * pertenece a otra cuenta.
+     */
+    async actualizarUsuario(uid, cambios) {
+      if (!UID.test(uid)) throw new ErrorHttp(400);
+      const permitidos = ['password', 'email', 'emailVerified', 'validSince'];
+      if (Object.keys(cambios).some(k => !permitidos.includes(k))) throw new ErrorHttp(500);
+      const { estado, datos } = await llamar(`${authBase}/v1/projects/${proyecto}/accounts:update`, {
+        method: 'POST', cuerpo: { localId: uid, ...cambios },
+      });
+      if (estado === 200) return true;
+      if (/EMAIL_EXISTS|DUPLICATE_EMAIL/.test(datos?.error?.message ?? '')) return 'correo_en_uso';
+      throw new ErrorHttp(503);
     },
 
     /** Borra el usuario de Auth. Idempotente: si ya no existe, termina igual. */
