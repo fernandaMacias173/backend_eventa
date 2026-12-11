@@ -603,3 +603,48 @@ test('v2.21: el admin atiende borrando el correo, con su uid y la hora del servi
   await assertFails(updateDoc(ref, { estado: 'pendiente' }));
   await assertFails(updateDoc(ref, atender('admin')));
 });
+
+test('v2.27: Recuperaciones y BloqueosAcceso son privadas; AuditoriaSoporte solo la lee el admin', async () => {
+  await entorno.withSecurityRulesDisabled(async c => {
+    const fs = c.firestore();
+    await setDoc(doc(fs, 'Recuperaciones/a'), { codigoHash: 'x', intentos: 0 });
+    await setDoc(doc(fs, `BloqueosAcceso/${'b'.repeat(40)}`), { tipoAcceso: 'app_dueno_negocio' });
+    await setDoc(doc(fs, 'AuditoriaSoporte/r1'), { accion: 'desbloquear', negocioId: 'a', adminUid: 'super' });
+  });
+  const admin = db('super', { admin: true }), dueno = db('a'), anonimo = entorno.unauthenticatedContext().firestore();
+  for (const fs of [admin, dueno, anonimo]) {
+    await assertFails(getDoc(doc(fs, 'Recuperaciones/a')));
+    await assertFails(setDoc(doc(fs, 'Recuperaciones/a'), { codigoHash: 'y' }));
+    await assertFails(getDoc(doc(fs, `BloqueosAcceso/${'b'.repeat(40)}`)));
+    await assertFails(setDoc(doc(fs, `BloqueosAcceso/${'c'.repeat(40)}`), { tipoAcceso: 'panel_admin' }));
+    await assertFails(setDoc(doc(fs, 'AuditoriaSoporte/r2'), { accion: 'correo' }));
+    await assertFails(deleteDoc(doc(fs, 'AuditoriaSoporte/r1')));
+  }
+  await assertSucceeds(getDoc(doc(admin, 'AuditoriaSoporte/r1')));
+  await assertFails(getDoc(doc(dueno, 'AuditoriaSoporte/r1')));
+});
+
+test('v2.27: resincronizarEn lo pone solo el Worker; el dueño sigue guardando su perfil sin tocarlo', async () => {
+  await entorno.withSecurityRulesDisabled(async c => updateDoc(doc(c.firestore(), 'Negocios/a'), { resincronizarEn: ahora }));
+  const dueno = db('a'), admin = db('super', { admin: true });
+  await assertSucceeds(updateDoc(doc(dueno, 'Negocios/a'), { nombre: 'Nuevo nombre sintetico' }));
+  await assertFails(updateDoc(doc(dueno, 'Negocios/a'), { resincronizarEn: serverTimestamp() }));
+  await assertFails(updateDoc(doc(dueno, 'Negocios/a'), { resincronizarEn: deleteField() }));
+  await assertFails(updateDoc(doc(dueno, 'Negocios/b'), { resincronizarEn: serverTimestamp() }));
+  await assertFails(updateDoc(doc(admin, 'Negocios/a'), { resincronizarEn: serverTimestamp() }));
+});
+
+test('v2.27: reporte técnico con subtipo solo en la categoría técnica', async () => {
+  const dueno = db('a');
+  const base = { ...soporte('a'), categoria: 'tecnico', prioridad: 'critica', mensaje: 'La agenda no sincroniza desde ayer.' };
+  for (const subtipo of ['sincronizacion', 'almacenamiento', 'red', 'otro']) {
+    await assertSucceeds(addDoc(collection(dueno, 'Soporte'), { ...base, subtipo }));
+  }
+  await assertFails(addDoc(collection(dueno, 'Soporte'), { ...base, subtipo: 'virus' }));
+  await assertFails(addDoc(collection(dueno, 'Soporte'), { ...base, categoria: 'cobro', subtipo: 'red' }));
+  // El admin responde un reporte con subtipo sin alterarlo.
+  const ref = await addDoc(collection(dueno, 'Soporte'), { ...base, subtipo: 'red' });
+  const admin = db('super', { admin: true });
+  await assertSucceeds(updateDoc(doc(admin, ref.path), { estado: 'respondido', respuesta: 'Revisa tu señal.', respondidoEn: serverTimestamp() }));
+  await assertFails(updateDoc(doc(admin, ref.path), { subtipo: 'otro' }));
+});

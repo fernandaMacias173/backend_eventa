@@ -45,7 +45,9 @@ service cloud.firestore {
         nuevo.consentimientos == actual.consentimientos &&
         // Auditoría (DERCAS v2.19): solo el superadministrador la escribe.
         nuevo.get('estadoActualizadoEn', null) == actual.get('estadoActualizadoEn', null) &&
-        nuevo.get('estadoActualizadoPor', null) == actual.get('estadoActualizadoPor', null);
+        nuevo.get('estadoActualizadoPor', null) == actual.get('estadoActualizadoPor', null) &&
+        // v2.27: la orden de re-sincronizar solo la escribe el Worker de soporte.
+        nuevo.get('resincronizarEn', null) == actual.get('resincronizarEn', null);
     }
     // Logo comercial (DERCAS 22.1/22.2 v2.5): vacío, URL canónica del Worker o
     // secure_url de Cloudinary de la cuenta gfbufvrk cuyo archivo empieza por el uid.
@@ -64,8 +66,9 @@ service cloud.firestore {
       return campos(d, ['nombre', 'correo', 'telefono', 'logoPath', 'clausulas',
           'limiteProduccionDiario', 'umbralAmarillo', 'umbralRecurrente', 'umbralVip',
           'estado', 'ultimoAcceso', 'consentimientos'],
-          ['rubro', 'categorias', 'estadoActualizadoEn', 'estadoActualizadoPor']) &&
+          ['rubro', 'categorias', 'estadoActualizadoEn', 'estadoActualizadoPor', 'resincronizarEn']) &&
         d.get('estadoActualizadoEn', request.time) is timestamp &&
+        d.get('resincronizarEn', request.time) is timestamp &&
         d.get('estadoActualizadoPor', '') is string &&
         d.nombre is string && d.correo is string && d.telefono is string &&
         logoValido(d.logoPath, id) && rubroValido(d) &&
@@ -253,7 +256,7 @@ service cloud.firestore {
     function soporteValido(d) {
       return campos(d, ['nombreNegocio', 'mensaje', 'estado'],
           ['negocioId', 'respuesta', 'respondidoEn', 'correoContacto', 'telefonoContacto',
-            'categoria', 'prioridad', 'origen']) &&
+            'categoria', 'prioridad', 'origen', 'subtipo']) &&
         d.nombreNegocio is string && d.mensaje is string &&
         d.estado in ['abierto', 'respondido', 'cerrado'] &&
         d.get('negocioId', '') is string &&
@@ -261,7 +264,10 @@ service cloud.firestore {
         d.get('correoContacto', '') is string && d.get('telefonoContacto', '') is string &&
         d.get('categoria', 'consulta') in ['acceso', 'cobro', 'tecnico', 'consulta'] &&
         d.get('prioridad', 'media') in ['critica', 'media', 'baja'] &&
-        d.get('origen', 'app_autenticada') in ['pre_login', 'app_autenticada'];
+        d.get('origen', 'app_autenticada') in ['pre_login', 'app_autenticada'] &&
+        // v2.27: reporte técnico clasificado (solo con categoría técnica).
+        (!('subtipo' in d) || (d.get('categoria', 'consulta') == 'tecnico' &&
+          d.subtipo in ['sincronizacion', 'almacenamiento', 'red', 'otro']));
     }
     function texto(v, min, max) {
       return v is string && v.size() >= min && v.size() <= max;
@@ -306,6 +312,22 @@ service cloud.firestore {
         request.resource.data.correo == '' &&
         request.resource.data.atendidaEn == request.time &&
         request.resource.data.atendidaPor == request.auth.uid;
+    }
+    // v2.27 (DERCAS 22.1): soporte técnico remoto. Solo el Worker escribe con
+    // credenciales de servidor. Recuperaciones guarda el hash de un código de
+    // un solo uso; BloqueosAcceso, la hora de un desbloqueo (ID derivado del
+    // correo con SHA-256). Ningún cliente los lee: ni el dueño ni el superadmin.
+    match /Recuperaciones/{uid} {
+      allow read, write: if false;
+    }
+    match /BloqueosAcceso/{id} {
+      allow read, write: if false;
+    }
+    // Registro de cada acción de soporte remoto, sin datos personales:
+    // qué, sobre qué negocio, quién y cuándo. El superadmin solo lo lee.
+    match /AuditoriaSoporte/{id} {
+      allow read: if esAdmin();
+      allow write: if false;
     }
     match /Soporte/{id} {
       allow create: if soportePreLogin(request.resource.data) || soporteDueno(request.resource.data);

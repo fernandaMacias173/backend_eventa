@@ -5,6 +5,7 @@ import { crearAlertaIntentos } from '../worker-poc/alertas.mjs';
 import { crearEliminacion } from '../worker-poc/eliminacion.mjs';
 import { crearFirebaseAdmin } from '../worker-poc/firebase_admin.mjs';
 import { crearTokenServicio } from '../worker-poc/google_oauth.mjs';
+import { crearSoporteRemoto } from '../worker-poc/soporte_remoto.mjs';
 
 function origen(valor, permitirLocal = false) {
   if (typeof valor !== 'string' || !valor) throw new Error('Origen pendiente');
@@ -34,9 +35,9 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
     }
     return crearFirebaseAdmin({ proyecto: env.FIREBASE_PROJECT_ID, obtenerToken: tokenServicio, solicitar });
   }
-  // v2.21: alerta de intentos fallidos. La app móvil llega sin Origin; el
-  // panel web, desde un origen de ORIGENES_WEB (con preflight CORS).
-  async function alertaIntentos(request, env) {
+  // POST con CORS: la app móvil llega sin Origin; el panel web, desde un
+  // origen de ORIGENES_WEB (con preflight). `cabeceras`: las que admite.
+  async function conCors(request, env, cabeceras, manejar) {
     const solicitante = request.headers.get('Origin');
     let permitido;
     if (solicitante !== null) {
@@ -48,12 +49,24 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
     if (request.method === 'OPTIONS') {
       const headers = (request.headers.get('Access-Control-Request-Headers') ?? '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
       if (!permitido || request.headers.get('Access-Control-Request-Method') !== 'POST' ||
-          headers.some(h => h !== 'content-type')) return finalizar(respuestaError(403));
+          headers.some(h => !cabeceras.includes(h))) return finalizar(respuestaError(403));
       return finalizar(new Response(null, { status: 204, headers: {
-        'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' } }), permitido);
+        'Access-Control-Allow-Methods': 'POST',
+        'Access-Control-Allow-Headers': cabeceras.map(h => h === 'content-type' ? 'Content-Type' : 'Authorization').join(', '),
+      } }), permitido);
     }
-    const limitar = env.LIMITE_ALERTAS ? opciones => env.LIMITE_ALERTAS.limit(opciones) : undefined;
-    return finalizar(await crearAlertaIntentos({ admin: adminFirebase(env), limitar, ahora: () => ahora() / 1000 })(request), permitido);
+    return finalizar(await manejar(request), permitido);
+  }
+  const limitador = env => env.LIMITE_ALERTAS ? opciones => env.LIMITE_ALERTAS.limit(opciones) : undefined;
+  // v2.21: alerta de intentos fallidos (app y panel).
+  async function alertaIntentos(request, env) {
+    return conCors(request, env, ['content-type'], solicitud =>
+      crearAlertaIntentos({ admin: adminFirebase(env), limitar: limitador(env), ahora: () => ahora() / 1000 })(solicitud));
+  }
+  // v2.27: soporte técnico remoto (soporte_remoto.mjs).
+  function soporteRemoto(env) {
+    return crearSoporteRemoto({ verificarToken: verificador(env), admin: adminFirebase(env),
+      limitar: limitador(env), ahora: () => ahora() / 1000 });
   }
   // B4: borrado total (DERCAS 18 y 24). Solo apps móviles: sin CORS.
   async function eliminarCuenta(request, env) {
@@ -76,6 +89,19 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
         if (ruta.pathname === '/seguridad/alerta-intentos') {
           if (ruta.search || ruta.hash) return finalizar(respuestaError(404));
           return await alertaIntentos(request, env);
+        }
+        // v2.27: el canje del código es solo para la app móvil (sin Origin).
+        if (ruta.pathname === '/cuenta/recuperar') {
+          if (ruta.search || ruta.hash || request.headers.get('Origin') !== null) return finalizar(respuestaError(403));
+          return finalizar(await soporteRemoto(env).recuperar(request));
+        }
+        if (ruta.pathname === '/seguridad/estado-bloqueo') {
+          if (ruta.search || ruta.hash) return finalizar(respuestaError(404));
+          return await conCors(request, env, ['content-type'], s => soporteRemoto(env).estadoBloqueo(s));
+        }
+        if (ruta.pathname === '/admin/soporte') {
+          if (ruta.search || ruta.hash) return finalizar(respuestaError(404));
+          return await conCors(request, env, ['authorization', 'content-type'], s => soporteRemoto(env).accionAdmin(s));
         }
         const origenPublico = origen(env.ORIGEN_PUBLICO);
         const lista = JSON.parse(env.ORIGENES_WEB ?? '[]');
