@@ -95,6 +95,28 @@ export function crearFirebaseAdmin({
     },
 
     /**
+     * v2.27: hasta `limite` negocios cuyo `telefono` es exactamente alguna de
+     * las `variantes` (máximo 10, límite de `IN`). Devuelve uid y campos.
+     */
+    async negociosPorTelefono(variantes, limite = 2) {
+      if (!Array.isArray(variantes) || !variantes.length || variantes.length > 10 ||
+          variantes.some(v => typeof v !== 'string' || !v || v.length > 20)) throw new ErrorHttp(400);
+      const { estado, datos } = await llamar(`${firestoreBase}/v1/${raiz}:runQuery`, {
+        method: 'POST',
+        cuerpo: { structuredQuery: {
+          from: [{ collectionId: 'Negocios' }],
+          where: { fieldFilter: { field: { fieldPath: 'telefono' }, op: 'IN',
+            value: { arrayValue: { values: variantes.map(v => ({ stringValue: v })) } } } },
+          limit: limite,
+        } },
+      });
+      if (estado !== 200 || !Array.isArray(datos)) throw new ErrorHttp(503);
+      return datos.filter(x => x.document?.name).map(x => ({
+        uid: x.document.name.split('/').pop(), campos: x.document.fields ?? {},
+      }));
+    },
+
+    /**
      * v2.27 (soporte remoto): usuario de Auth por uid o por correo, o null.
      * Solo lo que el Worker necesita decidir: uid, correo, admin y si está deshabilitado.
      */

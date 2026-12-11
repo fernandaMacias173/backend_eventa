@@ -6,6 +6,7 @@ import { crearEliminacion } from '../worker-poc/eliminacion.mjs';
 import { crearFirebaseAdmin } from '../worker-poc/firebase_admin.mjs';
 import { crearTokenServicio } from '../worker-poc/google_oauth.mjs';
 import { crearSoporteRemoto } from '../worker-poc/soporte_remoto.mjs';
+import { crearVerificacionNegocio } from '../worker-poc/verificacion_negocio.mjs';
 
 function origen(valor, permitirLocal = false) {
   if (typeof valor !== 'string' || !valor) throw new Error('Origen pendiente');
@@ -94,6 +95,12 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
         if (ruta.pathname === '/cuenta/recuperar') {
           if (ruta.search || ruta.hash || request.headers.get('Origin') !== null) return finalizar(respuestaError(403));
           return finalizar(await soporteRemoto(env).recuperar(request));
+        }
+        // v2.27: verificación previa a "Recuperar por WhatsApp" (solo la app móvil).
+        if (ruta.pathname === '/cuenta/verificar-negocio') {
+          if (ruta.search || ruta.hash || request.headers.get('Origin') !== null) return finalizar(respuestaError(403));
+          return finalizar(await crearVerificacionNegocio({ admin: adminFirebase(env), limitar: limitador(env),
+            whatsapp: env.SOPORTE_WHATSAPP, ahora: () => ahora() / 1000 })(request));
         }
         if (ruta.pathname === '/seguridad/estado-bloqueo') {
           if (ruta.search || ruta.hash) return finalizar(respuestaError(404));

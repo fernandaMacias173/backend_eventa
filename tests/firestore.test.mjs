@@ -648,3 +648,18 @@ test('v2.27: reporte técnico con subtipo solo en la categoría técnica', async
   await assertSucceeds(updateDoc(doc(admin, ref.path), { estado: 'respondido', respuesta: 'Revisa tu señal.', respondidoEn: serverTimestamp() }));
   await assertFails(updateDoc(doc(admin, ref.path), { subtipo: 'otro' }));
 });
+
+test('v2.27: origen recuperacion_whatsapp solo lo crea el Worker; el admin lo responde', async () => {
+  const intento = { ...soporte('a'), categoria: 'acceso', prioridad: 'critica', origen: 'recuperacion_whatsapp',
+    mensaje: 'Pide un codigo de recuperacion por WhatsApp.' };
+  await assertFails(addDoc(collection(db('a'), 'Soporte'), intento));
+  const { negocioId, ...sinNegocio } = intento;
+  assert.equal(negocioId, 'a');
+  await assertFails(addDoc(collection(entorno.unauthenticatedContext().firestore(), 'Soporte'),
+    { ...sinNegocio, correoContacto: 'x@ejemplo.test', telefonoContacto: '+593990000000' }));
+  await entorno.withSecurityRulesDisabled(async c => setDoc(doc(c.firestore(), 'Soporte/rw1'), { ...intento, creadoEn: ahora, actualizadoEn: ahora }));
+  const admin = db('super', { admin: true });
+  await assertSucceeds(updateDoc(doc(admin, 'Soporte/rw1'), { estado: 'respondido', respuesta: 'Te enviamos tu codigo.', respondidoEn: serverTimestamp() }));
+  // El dueño ve su solicitud en el historial de la app.
+  await assertSucceeds(getDoc(doc(db('a'), 'Soporte/rw1')));
+});

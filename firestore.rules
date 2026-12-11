@@ -264,7 +264,8 @@ service cloud.firestore {
         d.get('correoContacto', '') is string && d.get('telefonoContacto', '') is string &&
         d.get('categoria', 'consulta') in ['acceso', 'cobro', 'tecnico', 'consulta'] &&
         d.get('prioridad', 'media') in ['critica', 'media', 'baja'] &&
-        d.get('origen', 'app_autenticada') in ['pre_login', 'app_autenticada'] &&
+        // v2.27: `recuperacion_whatsapp` solo lo escribe el Worker (ningún cliente lo crea).
+        d.get('origen', 'app_autenticada') in ['pre_login', 'app_autenticada', 'recuperacion_whatsapp'] &&
         // v2.27: reporte técnico clasificado (solo con categoría técnica).
         (!('subtipo' in d) || (d.get('categoria', 'consulta') == 'tecnico' &&
           d.subtipo in ['sincronizacion', 'almacenamiento', 'red', 'otro']));

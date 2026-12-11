@@ -12,6 +12,7 @@ Código: `worker-poc/soporte_remoto.mjs`. Rutas: `worker/index.mjs`.
 |---|---|---|
 | `POST /admin/soporte` | Panel web (CORS de `ORIGENES_WEB`, `Authorization: Bearer <ID token>` con `admin: true`) | Ejecuta una `accion` sobre un `negocioId`, o sobre un `alertaId` en el caso de `desbloquear`. |
 | `POST /cuenta/recuperar` | App móvil, sin sesión y sin `Origin` | Canjea `{ correo, codigo, clave }`. |
+| `POST /cuenta/verificar-negocio` | App móvil, sin sesión | `{ dato }` → `{ existe, whatsapp? }` y crea la solicitud de Soporte |
 | `POST /seguridad/estado-bloqueo` | App y panel, sin sesión | Recibe `{ correo, tipoAcceso, desde }` y responde `{ desbloqueado }`. |
 
 ### Acciones de `/admin/soporte`
@@ -47,6 +48,23 @@ Ante cualquier fallo la respuesta es siempre `400 { "error": "codigo_invalido" }
 - Si `desbloqueadoEn >= desde`, el dispositivo reinicia su contador.
 - Un bloqueo que empezó después del desbloqueo sigue vigente.
 
+### Recuperar por WhatsApp (`/cuenta/verificar-negocio`)
+- **Quién la usa:** solo la app móvil, sin sesión y sin `Origin`.
+- **Petición:** `POST` con `{ dato }`, que es el correo o el teléfono del registro.
+- **Límite por IP:** `LIMITE_ALERTAS`, con clave `verificar:<ip>`.
+- **Búsqueda:**
+  - por correo, en Auth;
+  - por teléfono, en `Negocios.telefono` con `IN`. Prueba hasta 10 variantes, porque el registro no impone formato: tal cual, solo dígitos, y `0`, `593` o `+593` con y sin espacios.
+- **Respuesta:**
+  - `{ existe: true, whatsapp }` solo si el negocio existe, está `activo` y no tiene un borrado en curso;
+  - en cualquier otro caso, `{ existe: false }`;
+  - **nunca** devuelve el nombre ni otro dato del negocio.
+- **Por qué es una excepción a v2.21:** decir si una cuenta existe es enumeración. La responsable la aceptó para proteger el número de soporte, y queda mitigada con el límite por IP.
+- **Solicitud en Soporte:** si existe, el Worker crea `Soporte/rw…`, con un ID por negocio y día, así que las repeticiones no se duplican. Lleva `origen: recuperacion_whatsapp`, `categoria: acceso`, `prioridad: critica` y `negocioId`, más el nombre y el contacto del negocio. Ningún cliente puede crear ese origen.
+- **El número de soporte** está en el secreto `SOPORTE_WHATSAPP`, que se configura con `npx wrangler secret put SOPORTE_WHATSAPP`.
+  - No está en el repositorio, que es público, ni en la app.
+  - Si falta, la ruta falla cerrada con 503.
+
 ## Reglas (`firestore.rules`)
 - `Recuperaciones` y `BloqueosAcceso`: `allow read, write: if false` para todos, incluido el superadmin.
 - `AuditoriaSoporte`: solo la lee el superadmin. Ningún cliente escribe.
@@ -54,6 +72,7 @@ Ante cualquier fallo la respuesta es siempre `400 { "error": "codigo_invalido" }
   - es opcional y de tipo `timestamp`;
   - el dueño no puede crearlo, cambiarlo ni borrarlo, porque está en `negocioInmutableIntacto`;
   - el superadmin tampoco puede escribirlo desde el cliente; solo lo hace el Worker.
+- `Soporte.origen` admite `recuperacion_whatsapp`, pero solo lo escribe el Worker.
 - `Soporte.subtipo`: opcional, solo con `categoria == 'tecnico'`. Valores permitidos: `sincronizacion`, `almacenamiento`, `red` u `otro`.
 
 ## Pruebas
