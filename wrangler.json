@@ -11,7 +11,7 @@
     "CLOUDINARY_CLOUD_NAME": "gfbufvrk",
     "CLOUDINARY_UPLOAD_PRESET": "eventaflex_preset",
     "ORIGEN_PUBLICO": "",
-    "ORIGENES_WEB": "[\"https://eventaflex.web.app\",\"https://eventaflex.firebaseapp.com\"]"
+    "ORIGENES_WEB": "[\"https://eventaflex.web.app\",\"https://eventaflex.firebaseapp.com\",\"http://localhost:5000\"]"
   },
   "ratelimits": [
     {
