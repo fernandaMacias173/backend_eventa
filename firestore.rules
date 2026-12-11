@@ -87,9 +87,18 @@ service cloud.firestore {
         p.matches('https://res\\.cloudinary\\.com/gfbufvrk/image/upload/(v[0-9]+/)?([A-Za-z0-9_-]+/)*' +
           uid + '_[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)'));
     }
+    // Fotos extra de un Combo (v2.26): opcional, hasta 2 además de fotoPath, cada una
+    // con la misma forma que fotoPath y sin textos vacíos.
+    function fotosExtraValidas(d, uid, id) {
+      let f = d.get('fotosExtra', []);
+      return f is list && f.size() <= 2 &&
+        (f.size() < 1 || (f[0] != '' && fotoCatalogoValida(f[0], uid, id))) &&
+        (f.size() < 2 || (f[1] != '' && fotoCatalogoValida(f[1], uid, id)));
+    }
     function inventarioValido(d, uid, id) {
       return campos(d, ['nombre', 'categoria', 'precioCentavos', 'reglaCobro', 'control',
-          'descuentosVolumen', 'fotoPath', 'activo'], ['stockTotal', 'descripcion']) &&
+          'descuentosVolumen', 'fotoPath', 'activo'], ['stockTotal', 'descripcion', 'fotosExtra']) &&
+        fotosExtraValidas(d, uid, id) &&
         d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 80 &&
         d.categoria is string && d.categoria.size() > 0 && d.categoria.size() <= 40 &&
         d.get('descripcion', '') is string && d.get('descripcion', '').size() <= 300 &&

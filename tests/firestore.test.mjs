@@ -282,6 +282,19 @@ test('catálogo: descripcion opcional, foto Cloudinary propia, límites y CRUD d
   await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/nuevo')));
   await assertSucceeds(deleteDoc(doc(db('a'), 'Negocios/a/Inventario/nuevo')));
 });
+test('combos (v2.26): hasta 2 fotos extra propias; más, vacías o ajenas se rechazan', async () => {
+  const ref = doc(db('a'), 'Negocios/a/Inventario/i');
+  const url = (n) => `https://res.cloudinary.com/gfbufvrk/image/upload/v1/eventaflex/catalogo/a_cat_${n}.jpg`;
+  await assertSucceeds(updateDoc(ref, { categoria: 'Combos', fotoPath: url(1), fotosExtra: [url(2), url(3)] }));
+  await assertSucceeds(updateDoc(ref, { fotosExtra: [url(4)] }));
+  await assertSucceeds(updateDoc(ref, { fotosExtra: deleteField() }));
+  for (const fotosExtra of [[url(2), url(3), url(4)], [''], 'texto', [5],
+    ['https://res.cloudinary.com/gfbufvrk/image/upload/v1/b_cat_1.jpg'],
+    [url(2), 'https://evil.example/a_cat_1.jpg']]) {
+    await assertFails(updateDoc(ref, { fotosExtra }));
+  }
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Inventario/i')));
+});
 test('clientes: correo y cédula/RUC opcionales, WhatsApp internacional y límites', async () => {
   const ref = doc(db('a'), 'Negocios/a/Clientes/c');
   await assertSucceeds(updateDoc(ref, { correo: 'ana@correo.ec', identificacion: '1312345678',
