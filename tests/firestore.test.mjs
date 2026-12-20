@@ -663,3 +663,92 @@ test('v2.27: origen recuperacion_whatsapp solo lo crea el Worker; el admin lo re
   // El dueño ve su solicitud en el historial de la app.
   await assertSucceeds(getDoc(doc(db('a'), 'Soporte/rw1')));
 });
+
+// v2.30 (DERCAS 23 y 24.3): App Web de clientes con acceso pagado.
+const web = uid => db(uid, { canal: 'web' });
+const accesoWeb = (valor, por = 'admin') =>
+  ({ accesoWeb: valor, accesoWebActualizadoEn: serverTimestamp(), accesoWebActualizadoPor: por });
+
+test('v2.30: una sesión web sin accesoWeb no lee ni escribe nada; la app móvil sigue igual', async () => {
+  const refNegocio = 'Negocios/a';
+  // Ausente, false: bloqueado. Solo `true` abre.
+  for (const valor of [undefined, false]) {
+    if (valor !== undefined) {
+      await entorno.withSecurityRulesDisabled(async c => updateDoc(doc(c.firestore(), refNegocio), { accesoWeb: valor }));
+    }
+    await assertFails(getDoc(doc(web('a'), refNegocio)));
+    await assertFails(updateDoc(doc(web('a'), refNegocio), { ultimoAcceso: serverTimestamp() }));
+    for (const ruta of rutas) {
+      await assertFails(getDoc(doc(web('a'), `${refNegocio}/${ruta}`)));
+      await assertFails(setDoc(doc(web('a'), `${refNegocio}/${ruta}`), datos(ruta, 'a')));
+      await assertFails(deleteDoc(doc(web('a'), `${refNegocio}/${ruta}`)));
+      await assertSucceeds(getDoc(doc(db('a'), `${refNegocio}/${ruta}`)));
+    }
+    await assertFails(getDocs(collection(web('a'), `${refNegocio}/Clientes`)));
+    await assertFails(getDoc(doc(web('a'), 'Soporte/a')));
+    await assertFails(addDoc(collection(web('a'), 'Soporte'), soporte('a')));
+    await assertSucceeds(updateDoc(doc(db('a'), refNegocio), { ultimoAcceso: serverTimestamp() }));
+  }
+});
+
+test('v2.30: con accesoWeb la sesión web usa sus datos, nunca los de otro; al quitarlo se corta', async () => {
+  const admin = db('admin', { admin: true });
+  await assertSucceeds(updateDoc(doc(admin, 'Negocios/a'), accesoWeb(true)));
+  await assertSucceeds(getDoc(doc(web('a'), 'Negocios/a')));
+  await assertSucceeds(updateDoc(doc(web('a'), 'Negocios/a'), { nombre: 'Desde la web', actualizadoEn: serverTimestamp() }));
+  for (const ruta of rutas) {
+    await assertSucceeds(getDoc(doc(web('a'), `Negocios/a/${ruta}`)));
+    await assertFails(getDoc(doc(web('a'), `Negocios/b/${ruta}`)));
+  }
+  await assertSucceeds(getDocs(collection(web('a'), 'Negocios/a/Clientes')));
+  await assertSucceeds(updateDoc(doc(web('a'), 'Negocios/a/Clientes/c'), { notas: 'Desde la web' }));
+  await assertSucceeds(addDoc(collection(web('a'), 'Soporte'), soporte('a')));
+  await assertFails(getDoc(doc(web('b'), 'Negocios/b')));
+
+  await assertSucceeds(updateDoc(doc(admin, 'Negocios/a'), accesoWeb(false)));
+  await assertFails(getDoc(doc(web('a'), 'Negocios/a')));
+  await assertFails(getDoc(doc(web('a'), 'Negocios/a/Clientes/c')));
+  await assertSucceeds(getDoc(doc(db('a'), 'Negocios/a/Clientes/c')));
+});
+
+test('v2.30: suspendido bloquea la web aunque tenga accesoWeb', async () => {
+  const admin = db('admin', { admin: true });
+  await assertSucceeds(updateDoc(doc(admin, 'Negocios/a'), accesoWeb(true)));
+  await assertSucceeds(updateDoc(doc(admin, 'Negocios/a'), auditoria('suspendido')));
+  await assertFails(getDoc(doc(web('a'), 'Negocios/a')));
+  for (const ruta of rutas) await assertFails(getDoc(doc(web('a'), `Negocios/a/${ruta}`)));
+  await assertSucceeds(updateDoc(doc(admin, 'Negocios/a'), auditoria('activo')));
+  await assertSucceeds(getDoc(doc(web('a'), 'Negocios/a')));
+});
+
+test('v2.30: solo el superadmin cambia accesoWeb, con auditoría y separado del estado', async () => {
+  const ref = doc(db('admin', { admin: true }), 'Negocios/a');
+  await assertFails(updateDoc(ref, { accesoWeb: true }));
+  await assertFails(updateDoc(ref, accesoWeb('true')));
+  await assertFails(updateDoc(ref, accesoWeb(true, 'otro-admin')));
+  await assertFails(updateDoc(ref, { ...accesoWeb(true), accesoWebActualizadoEn: Timestamp.now() }));
+  await assertFails(updateDoc(ref, { ...accesoWeb(true), nombre: 'Prohibido' }));
+  await assertFails(updateDoc(ref, { ...accesoWeb(true), ...auditoria('suspendido') }));
+  await assertSucceeds(updateDoc(ref, accesoWeb(true)));
+
+  // El dueño no se lo concede, no lo cambia ni lo borra, desde la app ni la web.
+  for (const uid of ['a', 'b']) {
+    for (const fs of [db(uid), web(uid)]) {
+      const propio = doc(fs, `Negocios/${uid}`);
+      await assertFails(updateDoc(propio, { accesoWeb: uid !== 'a' }));
+      await assertFails(updateDoc(propio, accesoWeb(true, uid)));
+      if (uid === 'a') await assertFails(updateDoc(propio, { accesoWeb: deleteField(),
+        accesoWebActualizadoEn: deleteField(), accesoWebActualizadoPor: deleteField() }));
+    }
+  }
+  // La app móvil ya instalada sigue guardando el perfil con el campo presente.
+  await assertSucceeds(setDoc(doc(db('a'), 'Negocios/a'), { ultimoAcceso: serverTimestamp() }, { merge: true }));
+  await assertSucceeds(updateDoc(doc(db('a'), 'Negocios/a'), { nombre: 'Desde el teléfono', actualizadoEn: serverTimestamp() }));
+});
+
+test('v2.30: no se crean cuentas desde la web ni con accesoWeb incluido', async () => {
+  await assertFails(setDoc(doc(web('nuevo'), 'Negocios/nuevo'), negocioNuevo()));
+  await assertFails(setDoc(doc(db('nuevo'), 'Negocios/nuevo'), { ...negocioNuevo(), accesoWeb: true }));
+  await assertFails(setDoc(doc(db('nuevo'), 'Negocios/nuevo'), { ...negocioNuevo(), accesoWeb: false }));
+  await assertSucceeds(setDoc(doc(db('nuevo'), 'Negocios/nuevo'), negocioNuevo()));
+});
