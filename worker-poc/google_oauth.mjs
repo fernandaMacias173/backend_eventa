@@ -8,6 +8,8 @@ export const ALCANCES = [
   'https://www.googleapis.com/auth/identitytoolkit',
 ].join(' ');
 const AUDIENCIA = 'https://oauth2.googleapis.com/token';
+const AUDIENCIA_SESION = 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit';
+const VIGENCIA_SESION = 5 * 60;
 
 function base64url(bytes) {
   let texto = '';
@@ -25,31 +27,58 @@ async function importarClave(pem) {
   return crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
 }
 
+async function firmarJwt(clave, datos) {
+  const sinFirma = `${json64({ alg: 'RS256', typ: 'JWT' })}.${json64(datos)}`;
+  const firma = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', clave, new TextEncoder().encode(sinFirma)));
+  return `${sinFirma}.${base64url(firma)}`;
+}
+function validarCuenta(correo, clavePrivada) {
+  if (typeof correo !== 'string' || !/^[^\s@]+@[a-z0-9.-]+\.iam\.gserviceaccount\.com$/.test(correo) ||
+      typeof clavePrivada !== 'string' || !clavePrivada.includes('PRIVATE KEY')) {
+    throw new Error('Cuenta de servicio no configurada');
+  }
+}
+
+/**
+ * v2.30 (DERCAS 24.3): firma un custom token de Firebase Auth con la marca
+ * `canal: 'web'`. Se canjea con `signInWithCustomToken` y vence en 5 minutos.
+ * Los claims son fijos: quien llama no puede añadir otros (p. ej. admin).
+ */
+export function crearFirmanteSesionWeb({ correo, clavePrivada, ahora = Date.now }) {
+  validarCuenta(correo, clavePrivada);
+  let clave;
+  return async uid => {
+    if (typeof uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new ErrorHttp(400);
+    try {
+      clave ??= await importarClave(clavePrivada);
+      const segundos = Math.floor(ahora() / 1000);
+      return await firmarJwt(clave, { iss: correo, sub: correo, aud: AUDIENCIA_SESION,
+        iat: segundos, exp: segundos + VIGENCIA_SESION, uid, claims: { canal: 'web' } });
+    } catch { throw new ErrorHttp(503); }
+  };
+}
+
 /**
  * Devuelve una función que entrega un access token vigente (con caché en la
  * memoria del isolate y margen de 5 minutos).
  */
 export function crearTokenServicio({ correo, clavePrivada, solicitar = fetch, ahora = Date.now }) {
-  if (typeof correo !== 'string' || !/^[^\s@]+@[a-z0-9.-]+\.iam\.gserviceaccount\.com$/.test(correo) ||
-      typeof clavePrivada !== 'string' || !clavePrivada.includes('PRIVATE KEY')) {
-    throw new Error('Cuenta de servicio no configurada');
-  }
+  validarCuenta(correo, clavePrivada);
   let clave, token, vence = 0;
   return async () => {
     const segundos = Math.floor(ahora() / 1000);
     if (token && segundos < vence - 300) return token;
     try {
       clave ??= await importarClave(clavePrivada);
-      const sinFirma = `${json64({ alg: 'RS256', typ: 'JWT' })}.${json64({
+      const asercion = await firmarJwt(clave, {
         iss: correo, scope: ALCANCES, aud: AUDIENCIA, iat: segundos, exp: segundos + 3600,
-      })}`;
-      const firma = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', clave, new TextEncoder().encode(sinFirma)));
+      });
       const r = await solicitar(AUDIENCIA, {
         method: 'POST', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-          assertion: `${sinFirma}.${base64url(firma)}`,
+          assertion: asercion,
         }),
       });
       if (r.status !== 200) { await r.body?.cancel(); throw new Error('OAuth rechazado'); }

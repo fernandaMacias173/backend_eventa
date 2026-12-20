@@ -4,7 +4,8 @@ import { crearBorradoCloudinary, crearLecturaCloudinary, crearSubidaCloudinary }
 import { crearAlertaIntentos } from '../worker-poc/alertas.mjs';
 import { crearEliminacion } from '../worker-poc/eliminacion.mjs';
 import { crearFirebaseAdmin } from '../worker-poc/firebase_admin.mjs';
-import { crearTokenServicio } from '../worker-poc/google_oauth.mjs';
+import { crearFirmanteSesionWeb, crearTokenServicio } from '../worker-poc/google_oauth.mjs';
+import { crearSesionWeb } from '../worker-poc/sesion_web.mjs';
 import { crearSoporteRemoto } from '../worker-poc/soporte_remoto.mjs';
 import { crearVerificacionNegocio } from '../worker-poc/verificacion_negocio.mjs';
 
@@ -69,6 +70,12 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
     return crearSoporteRemoto({ verificarToken: verificador(env), admin: adminFirebase(env),
       limitar: limitador(env), ahora: () => ahora() / 1000 });
   }
+  // v2.30: entrada a la App Web de clientes, con acceso pagado (sesion_web.mjs).
+  function sesionWeb(env) {
+    return crearSesionWeb({ verificarToken: verificador(env), admin: adminFirebase(env),
+      firmarSesion: crearFirmanteSesionWeb({ correo: env.FIREBASE_SA_CORREO, clavePrivada: env.FIREBASE_SA_CLAVE, ahora }),
+      limitar: limitador(env), whatsapp: env.SOPORTE_WHATSAPP, ahora: () => ahora() / 1000 });
+  }
   // B4: borrado total (DERCAS 18 y 24). Solo apps móviles: sin CORS.
   async function eliminarCuenta(request, env) {
     const admin = adminFirebase(env);
@@ -105,6 +112,12 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
         if (ruta.pathname === '/seguridad/estado-bloqueo') {
           if (ruta.search || ruta.hash) return finalizar(respuestaError(404));
           return await conCors(request, env, ['content-type'], s => soporteRemoto(env).estadoBloqueo(s));
+        }
+        // v2.30: solo desde el navegador (Origin obligatorio y autorizado).
+        if (ruta.pathname === '/cuenta/sesion-web') {
+          if (ruta.search || ruta.hash) return finalizar(respuestaError(404));
+          if (request.headers.get('Origin') === null) return finalizar(respuestaError(403));
+          return await conCors(request, env, ['authorization', 'content-type'], s => sesionWeb(env)(s));
         }
         if (ruta.pathname === '/admin/soporte') {
           if (ruta.search || ruta.hash) return finalizar(respuestaError(404));

@@ -14,6 +14,7 @@
     "test:b5": "firebase emulators:exec --only auth,firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/superadmin.test.mjs\"",
     "test:b4": "node --test tests/eliminacion.test.mjs && firebase emulators:exec --only auth,firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/eliminacion_emulador.test.mjs\"",
     "test:alertas": "node --test tests/alertas.test.mjs && firebase emulators:exec --only firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/alertas_emulador.test.mjs\"",
+    "test:web": "node --test tests/sesion_web.test.mjs && firebase emulators:exec --only auth,firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/sesion_web_emulador.test.mjs\"",
     "superadmin": "node scripts/superadmin.mjs",
     "emulators": "firebase emulators:start --project demo-eventaflex",
     "deploy:rules": "firebase deploy --only firestore:rules --project eventaflex",

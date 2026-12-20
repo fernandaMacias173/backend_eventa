@@ -8,9 +8,22 @@ service cloud.firestore {
     function esDueno(id) {
       return request.auth != null && !esAdmin() && request.auth.uid == id;
     }
+    // App Web de clientes (DERCAS 24.3, v2.30): el Worker entrega las sesiones
+    // web con el claim `canal: 'web'`, que se conserva al renovar el token.
+    function esSesionWeb() {
+      return request.auth != null && request.auth.token.get('canal', '') == 'web';
+    }
+    // Una sesión web solo entra con el acceso pagado activo. Las sesiones de la
+    // app móvil no llevan la marca y no cambian.
+    function canalPermitido(negocio) {
+      return !esSesionWeb() || negocio.get('accesoWeb', false) == true;
+    }
+    function negocioAccesible(negocio) {
+      return negocio.estado == 'activo' && canalPermitido(negocio);
+    }
     function duenoActivo(id) {
       return esDueno(id) &&
-        get(/databases/$(database)/documents/Negocios/$(id)).data.estado == 'activo';
+        negocioAccesible(get(/databases/$(database)/documents/Negocios/$(id)).data);
     }
     // B4 (DERCAS 18 y 22.1): mientras exista Eliminaciones/{uid} con estado
     // distinto de `fallida`, el negocio no escribe (bloqueo durable). Leer sí.
@@ -47,7 +60,11 @@ service cloud.firestore {
         nuevo.get('estadoActualizadoEn', null) == actual.get('estadoActualizadoEn', null) &&
         nuevo.get('estadoActualizadoPor', null) == actual.get('estadoActualizadoPor', null) &&
         // v2.27: la orden de re-sincronizar solo la escribe el Worker de soporte.
-        nuevo.get('resincronizarEn', null) == actual.get('resincronizarEn', null);
+        nuevo.get('resincronizarEn', null) == actual.get('resincronizarEn', null) &&
+        // v2.30: el acceso web pagado solo lo cambia el superadministrador.
+        nuevo.get('accesoWeb', null) == actual.get('accesoWeb', null) &&
+        nuevo.get('accesoWebActualizadoEn', null) == actual.get('accesoWebActualizadoEn', null) &&
+        nuevo.get('accesoWebActualizadoPor', null) == actual.get('accesoWebActualizadoPor', null);
     }
     // Logo comercial (DERCAS 22.1/22.2 v2.5): vacío, URL canónica del Worker o
     // secure_url de Cloudinary de la cuenta gfbufvrk cuyo archivo empieza por el uid.
@@ -66,7 +83,11 @@ service cloud.firestore {
       return campos(d, ['nombre', 'correo', 'telefono', 'logoPath', 'clausulas',
           'limiteProduccionDiario', 'umbralAmarillo', 'umbralRecurrente', 'umbralVip',
           'estado', 'ultimoAcceso', 'consentimientos'],
-          ['rubro', 'categorias', 'estadoActualizadoEn', 'estadoActualizadoPor', 'resincronizarEn']) &&
+          ['rubro', 'categorias', 'estadoActualizadoEn', 'estadoActualizadoPor', 'resincronizarEn',
+            'accesoWeb', 'accesoWebActualizadoEn', 'accesoWebActualizadoPor']) &&
+        d.get('accesoWeb', false) is bool &&
+        d.get('accesoWebActualizadoEn', request.time) is timestamp &&
+        d.get('accesoWebActualizadoPor', '') is string &&
         d.get('estadoActualizadoEn', request.time) is timestamp &&
         d.get('resincronizarEn', request.time) is timestamp &&
         d.get('estadoActualizadoPor', '') is string &&
@@ -191,13 +212,15 @@ service cloud.firestore {
         d.get('eventoId', '') is string && d.get('eventoId', '').size() <= 100;
     }
     match /Negocios/{uid} {
-      allow read: if esAdmin() || (esDueno(uid) && resource.data.estado == 'activo');
-      allow create: if esDueno(uid) && sinEliminacion(uid) && negocioValido(request.resource.data, uid) &&
+      allow read: if esAdmin() || (esDueno(uid) && negocioAccesible(resource.data));
+      // v2.30: en la App Web no se crean cuentas; el alta es solo desde la app móvil.
+      allow create: if esDueno(uid) && !esSesionWeb() && sinEliminacion(uid) && negocioValido(request.resource.data, uid) &&
         negocioCreadoConHoraServidor(request.resource.data) &&
         request.resource.data.estado == 'activo' &&
-        !('estadoActualizadoEn' in request.resource.data) && !('estadoActualizadoPor' in request.resource.data);
+        !('estadoActualizadoEn' in request.resource.data) && !('estadoActualizadoPor' in request.resource.data) &&
+        !request.resource.data.keys().hasAny(['accesoWeb', 'accesoWebActualizadoEn', 'accesoWebActualizadoPor']);
       allow update: if
-        (esDueno(uid) && resource.data.estado == 'activo' && sinEliminacion(uid) &&
+        (esDueno(uid) && negocioAccesible(resource.data) && sinEliminacion(uid) &&
           request.resource.data.estado == resource.data.estado && negocioValido(request.resource.data, uid) &&
           negocioInmutableIntacto(request.resource.data, resource.data)) ||
         // Superadministrador: solo `estado`, con registro de auditoría obligatorio
@@ -206,7 +229,14 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['estado', 'estadoActualizadoEn', 'estadoActualizadoPor']) &&
           request.resource.data.estadoActualizadoEn == request.time &&
-          request.resource.data.estadoActualizadoPor == request.auth.uid);
+          request.resource.data.estadoActualizadoPor == request.auth.uid) ||
+        // v2.30: superadministrador activa o quita el acceso web pagado, en una
+        // escritura separada del `estado` y con la misma auditoría.
+        (esAdmin() && request.resource.data.accesoWeb is bool &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['accesoWeb', 'accesoWebActualizadoEn', 'accesoWebActualizadoPor']) &&
+          request.resource.data.accesoWebActualizadoEn == request.time &&
+          request.resource.data.accesoWebActualizadoPor == request.auth.uid);
       allow delete: if false;
 
       match /Inventario/{id} {
