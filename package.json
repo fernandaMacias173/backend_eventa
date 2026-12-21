@@ -8,6 +8,7 @@
   "scripts": {
     "test:b3": "node --test --test-concurrency=1 tests/logo_poc.test.mjs tests/proveedores_poc.test.mjs tests/png_evaluacion.test.mjs tests/worker_logo.test.mjs tests/prefiltro_png.test.mjs",
     "worker:dry-run": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "test:imagenes": "node --test tests/imagenes.test.mjs",
     "test:worker-local": "node --test tests/worker_runtime.test.mjs",
     "evaluar:png": "node scripts/evaluar_png.mjs --guardar",
     "test": "firebase emulators:exec --only firestore --project demo-eventaflex \"node --test --test-concurrency=1 tests/firestore.test.mjs\"",

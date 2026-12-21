@@ -1,6 +1,7 @@
 import { crearVerificadorFirebase } from '../worker-poc/claves_firebase.mjs';
 import { crearConsultaEstado, crearPocLogo } from '../worker-poc/logo.mjs';
-import { crearBorradoCloudinary, crearLecturaCloudinary, crearSubidaCloudinary } from '../worker-poc/cloudinary.mjs';
+import { crearBorradoCloudinary, crearImagenesCloudinary, crearLecturaCloudinary, crearSubidaCloudinary } from '../worker-poc/cloudinary.mjs';
+import { crearImagenesPrivadas, rutaImagen, validarImagen } from '../worker-poc/imagenes.mjs';
 import { crearAlertaIntentos } from '../worker-poc/alertas.mjs';
 import { crearEliminacion } from '../worker-poc/eliminacion.mjs';
 import { crearFirebaseAdmin } from '../worker-poc/firebase_admin.mjs';
@@ -84,6 +85,40 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
     return crearEliminacion({ verificarToken: verificador(env), admin, borrarImagenes,
       ahora: () => ahora() / 1000 })(request);
   }
+  // v2.31: imágenes privadas del Portafolio y la Maqueta (imagenes.mjs).
+  // Sin Origin (app móvil) o desde ORIGENES_WEB (App Web), con preflight.
+  async function imagenes(request, env) {
+    const solicitante = request.headers.get('Origin');
+    let permitido;
+    if (solicitante !== null) {
+      const lista = JSON.parse(env.ORIGENES_WEB ?? '[]');
+      if (!Array.isArray(lista) || lista.length > 20) throw new Error('CORS invalido');
+      if (!new Set(lista.map(valor => origen(valor, true))).has(solicitante)) return finalizar(respuestaError(403));
+      permitido = solicitante;
+    }
+    if (request.method === 'OPTIONS') {
+      const headers = (request.headers.get('Access-Control-Request-Headers') ?? '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+      if (!permitido || !['GET', 'PUT', 'DELETE'].includes(request.headers.get('Access-Control-Request-Method')) ||
+          headers.some(h => !['authorization', 'content-type'].includes(h))) return finalizar(respuestaError(403));
+      return finalizar(new Response(null, { status: 204, headers: {
+        'Access-Control-Allow-Methods': 'GET, PUT, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      } }), permitido);
+    }
+    const nube = crearImagenesCloudinary({ cloudName: env.CLOUDINARY_CLOUD_NAME, apiKey: env.CLOUDINARY_API_KEY,
+      apiSecret: env.CLOUDINARY_API_SECRET, preset: env.CLOUDINARY_UPLOAD_PRESET, solicitar,
+      ahora: () => ahora() / 1000, validar: validarImagen });
+    const admin = adminFirebase(env);
+    const manejar = crearImagenesPrivadas({
+      verificarToken: verificador(env),
+      consultarEstado: crearConsultaEstado({ proyecto: env.FIREBASE_PROJECT_ID, solicitar }),
+      enEliminacion: async uid => {
+        const borrado = await admin.obtener(`Eliminaciones/${uid}`);
+        return borrado !== null && borrado.campos.estado?.stringValue !== 'fallida';
+      },
+      leer: nube.leer, subir: nube.subir, borrar: nube.borrar,
+    });
+    return finalizar(await manejar(request), permitido);
+  }
   return {
     async fetch(request, env) {
       let respuesta, origenPermitido;
@@ -119,6 +154,7 @@ export function crearWorker({ solicitar = fetch, ahora = Date.now } = {}) {
           if (request.headers.get('Origin') === null) return finalizar(respuestaError(403));
           return await conCors(request, env, ['authorization', 'content-type'], s => sesionWeb(env)(s));
         }
+        if (rutaImagen(ruta.pathname)) return await imagenes(request, env);
         if (ruta.pathname === '/admin/soporte') {
           if (ruta.search || ruta.hash) return finalizar(respuestaError(404));
           return await conCors(request, env, ['authorization', 'content-type'], s => soporteRemoto(env).accionAdmin(s));

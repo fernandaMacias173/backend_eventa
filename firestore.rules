@@ -199,10 +199,47 @@ service cloud.firestore {
           d.nombreAyudante.size() > 0 && d.nombreAyudante.size() <= 60)) &&
         (!('nombreAyudante' in d) || (d.tipo == 'ayudante' && d.nombreAyudante is string));
     }
+    // v2.31 (DERCAS 22.1): contrato de sincronización del Portafolio.
     function portafolioValido(d, uid, id) {
-      return campos(d, ['titulo', 'categoria', 'fotoPath'], []) &&
-        d.titulo is string && d.categoria is string &&
+      return idImagen(id) && campos(d, ['titulo', 'categoria', 'fotoPath', 'orden', 'fechaClave'], []) &&
+        texto(d.titulo, 1, 60) && texto(d.categoria, 0, 40) &&
+        d.orden is int && d.orden >= 0 && d.orden <= 999 &&
+        d.fechaClave is string && (d.fechaClave == '' || d.fechaClave.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')) &&
         d.fotoPath == 'negocios/' + uid + '/portafolio/' + id + '.jpg';
+    }
+    // El id forma la ruta de la imagen del Worker: solo caracteres seguros.
+    function idImagen(id) {
+      return id.matches('[A-Za-z0-9_-]{1,128}');
+    }
+    // v2.31 (DERCAS 22.1): Maqueta sincronizada. Nunca guarda la foto del espacio.
+    function proporcionValida(v) {
+      return (v is int || v is float) && v >= 0.05 && v <= 20;
+    }
+    function sellosMaqueta(d) {
+      return d.creadoEn is timestamp && d.actualizadoEn == request.time &&
+        (resource == null ? d.creadoEn == request.time : d.creadoEn == resource.data.creadoEn);
+    }
+    function maquetaValida(d, uid, id) {
+      return idImagen(id) && sellosMaqueta(d) && (
+        (d.tipo == 'recorte' &&
+          campos(d, ['tipo', 'inventarioId', 'proporcion', 'fotoPath', 'actualizadoEn'], []) &&
+          texto(d.inventarioId, 1, 100) && id == 'recorte_' + d.inventarioId &&
+          proporcionValida(d.proporcion) && d.fotoPath == 'negocios/' + uid + '/maqueta/' + id + '.png') ||
+        (d.tipo == 'pieza' &&
+          campos(d, ['tipo', 'nombre', 'precioCentavos', 'categoria', 'proporcion', 'fotoPath', 'actualizadoEn'],
+            ['inventarioId', 'tope']) &&
+          texto(d.nombre, 1, 60) && d.precioCentavos is int && d.precioCentavos >= 1 &&
+          d.precioCentavos <= 100000000 && texto(d.categoria, 0, 40) &&
+          // Una pieza basada en un artículo usa su stock: no lleva tope propio.
+          (!('inventarioId' in d) || (texto(d.inventarioId, 1, 100) && !('tope' in d))) &&
+          (!('tope' in d) || (d.tope is int && d.tope >= 1 && d.tope <= 9999)) &&
+          proporcionValida(d.proporcion) && d.fotoPath == 'negocios/' + uid + '/maqueta/' + id + '.png') ||
+        (d.tipo == 'plantilla' &&
+          campos(d, ['tipo', 'nombre', 'presupuestoCentavos', 'envioCentavos', 'colocaciones', 'actualizadoEn'], []) &&
+          texto(d.nombre, 1, 40) && d.presupuestoCentavos is int && d.presupuestoCentavos >= 0 &&
+          d.envioCentavos is int && d.envioCentavos >= 0 &&
+          d.colocaciones is list && d.colocaciones.size() <= 200)
+      );
     }
     // F7 (DERCAS 9): mismos límites que el formulario de la app.
     function recordatorioValido(d) {
@@ -273,6 +310,11 @@ service cloud.firestore {
         allow read: if duenoActivo(uid);
         allow delete: if duenoEscribe(uid);
         allow create, update: if duenoEscribe(uid) && portafolioValido(request.resource.data, uid, id);
+      }
+      match /Maqueta/{id} {
+        allow read: if duenoActivo(uid);
+        allow delete: if duenoEscribe(uid);
+        allow create, update: if duenoEscribe(uid) && maquetaValida(request.resource.data, uid, id);
       }
       match /Recordatorios/{id} {
         allow read: if duenoActivo(uid);

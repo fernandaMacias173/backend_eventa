@@ -38,7 +38,7 @@ function datos(ruta, uid) {
   if (ruta.includes('Gastos')) return gasto();
   if (ruta.startsWith('Eventos')) return evento();
   if (ruta.startsWith('Portafolio')) return { titulo: 'Foto sintetica', categoria: 'Pasteles',
-    fotoPath: `negocios/${uid}/portafolio/p.jpg`, ...tiempos };
+    fotoPath: `negocios/${uid}/portafolio/p.jpg`, orden: 0, fechaClave: '', ...tiempos };
   return { titulo: 'Recordatorio sintetico', fechaHora: ahora, completado: false, ...tiempos };
 }
 let entorno;
@@ -751,4 +751,84 @@ test('v2.30: no se crean cuentas desde la web ni con accesoWeb incluido', async 
   await assertFails(setDoc(doc(db('nuevo'), 'Negocios/nuevo'), { ...negocioNuevo(), accesoWeb: true }));
   await assertFails(setDoc(doc(db('nuevo'), 'Negocios/nuevo'), { ...negocioNuevo(), accesoWeb: false }));
   await assertSucceeds(setDoc(doc(db('nuevo'), 'Negocios/nuevo'), negocioNuevo()));
+});
+
+// v2.31 (DERCAS 22.1): Portafolio y Maqueta sincronizados entre teléfono y web.
+const sellos = { creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp() };
+const recorte = (uid = 'a', inv = 'i') => ({ tipo: 'recorte', inventarioId: inv, proporcion: 1.5,
+  fotoPath: `negocios/${uid}/maqueta/recorte_${inv}.png`, ...sellos });
+const pieza = (uid = 'a', id = 'p1') => ({ tipo: 'pieza', nombre: 'Arco de globos', precioCentavos: 2500,
+  categoria: 'Decoracion', proporcion: 0.8, fotoPath: `negocios/${uid}/maqueta/${id}.png`, ...sellos });
+const plantilla = () => ({ tipo: 'plantilla', nombre: 'Boda clasica', presupuestoCentavos: 50000, envioCentavos: 1500,
+  colocaciones: [{ id: 'i', x: 0.5, y: 0.5, escala: 1, rotacion: 0 }], ...sellos });
+const conAccesoWeb = valor => entorno.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'Negocios/a'), { accesoWeb: valor }));
+
+test('v2.31 portafolio: orden, fechaClave, título y ruta exacta de la foto', async () => {
+  const fs = db('a');
+  const base = datos('Portafolio/p', 'a');
+  await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Portafolio/p'), { ...base, orden: 999, fechaClave: '2026-12-20' }));
+  for (const malo of [{ orden: -1 }, { orden: 1000 }, { orden: 1.5 }, { fechaClave: '20/12/2026' }, { titulo: '' },
+    { titulo: 'x'.repeat(61) }, { categoria: 'x'.repeat(41) }, { fotoPath: 'negocios/a/portafolio/otro.jpg' },
+    { fotoPath: 'https://res.cloudinary.com/x/negocios/a/portafolio/p.jpg' }, { extra: true }]) {
+    await assertFails(setDoc(doc(fs, 'Negocios/a/Portafolio/p'), { ...base, ...malo }), JSON.stringify(malo));
+  }
+  const { orden, ...sinOrden } = base;
+  await assertFails(setDoc(doc(fs, 'Negocios/a/Portafolio/p'), sinOrden));
+  await assertFails(setDoc(doc(fs, 'Negocios/a/Portafolio/con.punto'), { ...base,
+    fotoPath: 'negocios/a/portafolio/con.punto.jpg' }));
+});
+
+test('v2.31 maqueta: recorte, pieza y plantilla válidos; dueño lee, edita y borra', async () => {
+  const fs = db('a');
+  await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Maqueta/recorte_i'), recorte()));
+  await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Maqueta/p1'), pieza()));
+  await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Maqueta/p2'), { ...pieza('a', 'p2'), tope: 9999 }));
+  await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Maqueta/p3'), { ...pieza('a', 'p3'), inventarioId: 'i' }));
+  await assertSucceeds(setDoc(doc(fs, 'Negocios/a/Maqueta/t1'), plantilla()));
+  await assertSucceeds(getDocs(collection(fs, 'Negocios/a/Maqueta')));
+  // Editar conserva creadoEn y renueva actualizadoEn con la hora del servidor.
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a/Maqueta/p1'), { nombre: 'Arco nuevo', actualizadoEn: serverTimestamp() }));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a/Maqueta/p1'), { nombre: 'Sin sello' }));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a/Maqueta/p1'), { creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp() }));
+  await assertSucceeds(deleteDoc(doc(fs, 'Negocios/a/Maqueta/t1')));
+});
+
+test('v2.31 maqueta: tipos, límites, rutas y reloj del cliente rechazados', async () => {
+  const fs = db('a');
+  const malos = [
+    ['recorte_i', { ...recorte(), proporcion: 0.01 }], ['recorte_i', { ...recorte(), proporcion: 21 }],
+    ['recorte_x', recorte()], ['recorte_i', { ...recorte(), fotoPath: 'negocios/b/maqueta/recorte_i.png' }],
+    ['recorte_i', { ...recorte(), fotoPath: 'negocios/a/maqueta/recorte_i.jpg' }],
+    ['p1', { ...pieza(), precioCentavos: 0 }], ['p1', { ...pieza(), precioCentavos: 100000001 }],
+    ['p1', { ...pieza(), precioCentavos: 25.5 }], ['p1', { ...pieza(), nombre: '' }],
+    ['p1', { ...pieza(), nombre: 'x'.repeat(61) }], ['p1', { ...pieza(), tope: 0 }], ['p1', { ...pieza(), tope: 10000 }],
+    ['p1', { ...pieza(), inventarioId: 'i', tope: 5 }], ['p1', { ...pieza(), fotoPath: 'negocios/a/maqueta/p9.png' }],
+    ['t1', { ...plantilla(), nombre: 'x'.repeat(41) }], ['t1', { ...plantilla(), envioCentavos: -1 }],
+    ['t1', { ...plantilla(), colocaciones: Array.from({ length: 201 }, () => ({ id: 'i', x: 0, y: 0 })) }],
+    // La foto del espacio del cliente no tiene campo (DERCAS 18).
+    ['t1', { ...plantilla(), fondo: 'negocios/a/maqueta/fondo.jpg' }],
+    ['f1', { tipo: 'fondo', fotoPath: 'negocios/a/maqueta/f1.jpg', ...sellos }],
+    ['p1', { ...pieza(), creadoEn: ahora, actualizadoEn: ahora }],
+    ['con.punto', { ...pieza('a', 'con.punto') }],
+  ];
+  for (const [id, d] of malos) await assertFails(setDoc(doc(fs, `Negocios/a/Maqueta/${id}`), d), id);
+});
+
+test('v2.31 maqueta: aislamiento, suspensión, superadmin y sesión web sin acceso', async () => {
+  await assertSucceeds(setDoc(doc(db('a'), 'Negocios/a/Maqueta/p1'), pieza()));
+  await assertFails(getDoc(doc(db('b'), 'Negocios/a/Maqueta/p1')));
+  await assertFails(setDoc(doc(db('b'), 'Negocios/a/Maqueta/p2'), pieza('a', 'p2')));
+  await assertFails(deleteDoc(doc(db('b'), 'Negocios/a/Maqueta/p1')));
+  await assertFails(getDoc(doc(db('admin', { admin: true }), 'Negocios/a/Maqueta/p1')));
+  await assertFails(setDoc(doc(db('suspendido'), 'Negocios/suspendido/Maqueta/p1'), pieza('suspendido')));
+  await assertFails(getDocs(collectionGroup(db('a'), 'Maqueta')));
+  // Sesión web: solo con el acceso pagado activo.
+  await assertFails(getDoc(doc(web('a'), 'Negocios/a/Maqueta/p1')));
+  await assertFails(setDoc(doc(web('a'), 'Negocios/a/Portafolio/p'), datos('Portafolio/p', 'a')));
+  await conAccesoWeb(true);
+  await assertSucceeds(getDoc(doc(web('a'), 'Negocios/a/Maqueta/p1')));
+  await assertSucceeds(setDoc(doc(web('a'), 'Negocios/a/Maqueta/t1'), plantilla()));
+  await assertSucceeds(setDoc(doc(web('a'), 'Negocios/a/Portafolio/p'), datos('Portafolio/p', 'a')));
+  await conAccesoWeb(false);
+  await assertFails(getDoc(doc(web('a'), 'Negocios/a/Maqueta/t1')));
 });

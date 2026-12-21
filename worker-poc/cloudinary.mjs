@@ -111,3 +111,83 @@ export function crearBorradoCloudinary({ cloudName, apiKey, apiSecret, solicitar
     } catch { throw new ErrorHttp(502); }
   };
 }
+
+// v2.31 (DERCAS 22.2): Portafolio (JPEG) y Maqueta (PNG) privados, siempre
+// `authenticated`. El handler ya autenticó y derivó el public_id del uid.
+const ID_IMAGEN = /^negocios\/[A-Za-z0-9_-]{1,128}\/(portafolio|maqueta)\/[A-Za-z0-9_-]{1,128}$/;
+const FORMATO = { 'image/jpeg': 'jpg', 'image/png': 'png' };
+function referenciaImagen(publicId, mime) {
+  if (typeof publicId !== 'string' || !ID_IMAGEN.test(publicId) || !FORMATO[mime] ||
+      (publicId.split('/')[2] === 'maqueta') !== (mime === 'image/png')) throw new ErrorHttp(403);
+}
+
+export function crearImagenesCloudinary({ cloudName, apiKey, apiSecret, preset, solicitar = fetch,
+  ahora = () => Date.now() / 1000, limite = 1000000, validar }) {
+  configurar({ cloudName, apiKey, apiSecret });
+  if (typeof preset !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(preset)) throw new Error('Preset no configurado');
+  const api = `https://api.cloudinary.com/v1_1/${cloudName}/image`;
+  return {
+    async leer({ publicId, mime }) {
+      referenciaImagen(publicId, mime);
+      try {
+        const timestamp = tiempo(ahora);
+        const campos = { expires_at: String(timestamp + 60), format: FORMATO[mime], public_id: publicId,
+          timestamp: String(timestamp), type: 'authenticated' };
+        const query = new URLSearchParams({ ...campos, api_key: apiKey, signature: await firmar(campos, apiSecret) });
+        const r = await solicitar(`${api}/download?${query}`, {
+          redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(10000),
+          headers: { Accept: mime, 'Cache-Control': 'no-store' },
+        });
+        if (r.status !== 200 || r.redirected ||
+            r.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) {
+          await r.body?.cancel(); throw new ErrorHttp(502);
+        }
+        const bytes = await leerLimitado(r, limite);
+        validar(bytes, mime);
+        return bytes;
+      } catch { throw new ErrorHttp(502); }
+    },
+    async subir({ publicId, mime, bytes, dimensiones }) {
+      referenciaImagen(publicId, mime);
+      if (!(bytes instanceof Uint8Array) || bytes.length > limite) throw new ErrorHttp(413);
+      const copia = Uint8Array.from(bytes);
+      try {
+        const campos = { allowed_formats: FORMATO[mime], invalidate: 'true', overwrite: 'true',
+          public_id: publicId, timestamp: String(tiempo(ahora)), type: 'authenticated', upload_preset: preset };
+        const formulario = new FormData();
+        for (const [clave, valor] of Object.entries(campos)) formulario.set(clave, valor);
+        formulario.set('file', new Blob([copia], { type: mime }), `imagen.${FORMATO[mime]}`);
+        formulario.set('api_key', apiKey);
+        formulario.set('signature', await firmar(campos, apiSecret));
+        const r = await solicitar(`${api}/upload`, {
+          method: 'POST', body: formulario, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(15000),
+        });
+        if (r.status !== 200 || r.redirected || !/^application\/json(?:;|$)/i.test(r.headers.get('Content-Type') ?? '')) {
+          await r.body?.cancel(); throw new ErrorHttp(502);
+        }
+        const d = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await leerLimitado(r, 65536)));
+        if (d.public_id !== publicId || d.type !== 'authenticated' || d.resource_type !== 'image' ||
+            d.format !== FORMATO[mime] || !Number.isSafeInteger(d.bytes) || d.bytes < 1 || d.bytes > limite ||
+            d.width !== dimensiones.ancho || d.height !== dimensiones.alto) throw new ErrorHttp(502);
+        return { publicId };
+      } catch { throw new ErrorHttp(502); }
+    },
+    async borrar({ publicId, mime }) {
+      referenciaImagen(publicId, mime);
+      try {
+        const campos = { invalidate: 'true', public_id: publicId, timestamp: String(tiempo(ahora)), type: 'authenticated' };
+        const formulario = new FormData();
+        for (const [clave, valor] of Object.entries(campos)) formulario.set(clave, valor);
+        formulario.set('api_key', apiKey);
+        formulario.set('signature', await firmar(campos, apiSecret));
+        const r = await solicitar(`${api}/destroy`, {
+          method: 'POST', body: formulario, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(10000),
+        });
+        if (r.status !== 200) { await r.body?.cancel(); throw new ErrorHttp(502); }
+        const d = await r.json();
+        // Borrar lo que ya no existe también deja el estado correcto.
+        if (!['ok', 'not found'].includes(d.result)) throw new ErrorHttp(502);
+      } catch { throw new ErrorHttp(502); }
+    },
+  };
+}
