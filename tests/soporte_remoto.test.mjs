@@ -162,6 +162,8 @@ test('recuperación: un negocio suspendido no canjea; clave corta o campos extra
   assert.equal((await e.soporte.recuperar(pedir('/cuenta/recuperar', { correo: 'ana@ejemplo.test', codigo, clave: 'clave-123' }))).status, 400);
   for (const cuerpo of [
     { correo: 'ana@ejemplo.test', codigo, clave: '12345' },
+    // Mínimo de 8, igual que la política de contraseñas de Firebase Auth.
+    { correo: 'ana@ejemplo.test', codigo, clave: '1234567' },
     { correo: 'ana@ejemplo.test', codigo, clave: 'clave-123', extra: 1 },
     { correo: 'ana@ejemplo.test', codigo },
   ]) assert.equal((await e.soporte.recuperar(pedir('/cuenta/recuperar', cuerpo))).status, 400);
