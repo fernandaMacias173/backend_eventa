@@ -215,7 +215,7 @@ export function crearSoporteRemoto({ verificarToken, admin, limitar, ahora = () 
       const correo = normalizarCorreo(datos.correo);
       const codigo = normalizarCodigo(datos.codigo);
       if (!correo || !codigo || typeof datos.clave !== 'string' ||
-          datos.clave.length < 6 || datos.clave.length > 128) throw new ErrorHttp(400);
+          datos.clave.length < 8 || datos.clave.length > 128) throw new ErrorHttp(400);
 
       const usuario = await admin.buscarUsuario({ correo });
       if (!usuario || usuario.admin || usuario.deshabilitado) return invalido();
