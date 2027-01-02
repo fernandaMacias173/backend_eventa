@@ -832,3 +832,104 @@ test('v2.31 maqueta: aislamiento, suspensión, superadmin y sesión web sin acce
   await conAccesoWeb(false);
   await assertFails(getDoc(doc(web('a'), 'Negocios/a/Maqueta/t1')));
 });
+
+// v2.35 (DERCAS 11 y 22.1): gastos anulados inmutables y corrección enlazada.
+const anular = (motivo = 'Monto mal escrito', extra = {}) => ({ anulado: true, anuladoEn: serverTimestamp(),
+  motivoAnulacion: motivo, actualizadoEn: serverTimestamp(), ...extra });
+const corregido = (original, extra = {}) => ({ ...gasto(), montoCentavos: 700, corrigeA: original,
+  creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp(), ...extra });
+async function eventoCon(id, estado) {
+  await entorno.withSecurityRulesDisabled(async contexto => {
+    const fs = contexto.firestore();
+    await setDoc(doc(fs, `Negocios/a/Eventos/${id}`), { ...evento(), estado });
+    await setDoc(doc(fs, `Negocios/a/Eventos/${id}/Gastos/g`), gasto());
+  });
+}
+async function corregir(fs, ev, original, nuevo, extraNuevo = {}) {
+  const lote = writeBatch(fs);
+  lote.update(doc(fs, `Negocios/a/Eventos/${ev}/Gastos/${original}`), anular('Monto corregido', { reemplazadoPor: nuevo }));
+  lote.set(doc(fs, `Negocios/a/Eventos/${ev}/Gastos/${nuevo}`), corregido(original, extraNuevo));
+  return lote.commit();
+}
+
+test('v2.35 gastos: se anulan con motivo y quedan inmutables', async () => {
+  const fs = db('a');
+  const g = doc(fs, 'Negocios/a/Eventos/e/Gastos/g');
+  // Un update ya no cambia el monto: la anulación es el único cambio posible.
+  await assertFails(updateDoc(g, { montoCentavos: 600, actualizadoEn: serverTimestamp() }));
+  await assertFails(updateDoc(g, { concepto: 'Otro concepto' }));
+  // Reintento de red del alta: mismos datos, marcas del servidor nuevas.
+  await assertSucceeds(setDoc(g, { ...gasto(), creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp() }));
+  await assertFails(updateDoc(g, anular('')));
+  await assertFails(updateDoc(g, anular('x'.repeat(121))));
+  await assertFails(updateDoc(g, anular('Motivo', { anuladoEn: Timestamp.now() })));
+  await assertFails(updateDoc(g, anular('Motivo', { montoCentavos: 1 })));
+  await assertSucceeds(updateDoc(g, anular()));
+  // Anulado: no se edita, no se desanula y no se borra.
+  await assertFails(updateDoc(g, { motivoAnulacion: 'Otro motivo', actualizadoEn: serverTimestamp() }));
+  await assertFails(updateDoc(g, { anulado: false, actualizadoEn: serverTimestamp() }));
+  await assertFails(updateDoc(g, { anulado: deleteField(), anuladoEn: deleteField(), motivoAnulacion: deleteField() }));
+  await assertFails(updateDoc(g, anular('Otra vez')));
+  await assertFails(deleteDoc(g));
+  await assertFails(setDoc(g, { ...gasto(), creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp() }));
+  // Ningún gasto nace anulado.
+  await assertFails(setDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/nace'), { ...gasto(), anulado: true,
+    anuladoEn: serverTimestamp(), motivoAnulacion: 'Motivo' }));
+});
+
+test('v2.35 gastos: la corrección solo entra en un lote que anula al original', async () => {
+  const fs = db('a');
+  await assertSucceeds(corregir(fs, 'e', 'g', 'g2'));
+  const original = (await getDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'))).data();
+  assert.equal(original.reemplazadoPor, 'g2');
+  assert.equal(original.montoCentavos, 500); // el original se conserva tal cual
+  // El gasto corregido no se borra; si estaba mal, se anula y se corrige otra vez.
+  await assertFails(deleteDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g2')));
+  await assertSucceeds(corregir(fs, 'e', 'g2', 'g3'));
+  // Un original ya anulado no admite otra corrección.
+  await assertFails(corregir(fs, 'e', 'g', 'g4'));
+});
+
+test('v2.35 gastos: enlaces incompletos o inventados se rechazan', async () => {
+  const fs = db('a');
+  await entorno.withSecurityRulesDisabled(async contexto =>
+    setDoc(doc(contexto.firestore(), 'Negocios/a/Eventos/e/Gastos/otro'), gasto()));
+  // Corrección suelta, sin anular el original.
+  await assertFails(setDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/suelto'), corregido('g')));
+  // Original inexistente (por ejemplo, de otro evento) o que apunta a sí mismo.
+  await assertFails(setDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/x'), corregido('noexiste')));
+  await assertFails(corregir(fs, 'e', 'g', 'g', {}));
+  // Anulación que promete un reemplazo que no se crea, o que ya existía.
+  await assertFails(updateDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'), anular('Motivo', { reemplazadoPor: 'fantasma' })));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'), anular('Motivo', { reemplazadoPor: 'otro' })));
+  // Reemplazo que apunta a otro original.
+  const lote = writeBatch(fs);
+  lote.update(doc(fs, 'Negocios/a/Eventos/e/Gastos/g'), anular('Motivo', { reemplazadoPor: 'g2' }));
+  lote.set(doc(fs, 'Negocios/a/Eventos/e/Gastos/g2'), corregido('otro'));
+  await assertFails(lote.commit());
+});
+
+test('v2.35 gastos: en Finalizado solo anulación y corrección; en Cancelado, nada', async () => {
+  const fs = db('a');
+  await eventoCon('fin', 'finalizado');
+  await eventoCon('can', 'cancelado');
+  await assertFails(setDoc(doc(fs, 'Negocios/a/Eventos/fin/Gastos/nuevo'), gasto()));
+  await assertFails(deleteDoc(doc(fs, 'Negocios/a/Eventos/fin/Gastos/g')));
+  await assertSucceeds(corregir(fs, 'fin', 'g', 'g2'));
+  await assertSucceeds(updateDoc(doc(fs, 'Negocios/a/Eventos/fin/Gastos/g2'), anular()));
+  await assertFails(updateDoc(doc(fs, 'Negocios/a/Eventos/can/Gastos/g'), anular()));
+  await assertFails(corregir(fs, 'can', 'g', 'g2'));
+  await assertFails(deleteDoc(doc(fs, 'Negocios/a/Eventos/can/Gastos/g')));
+});
+
+test('v2.35 gastos: transición, aislamiento, suspensión y superadmin', async () => {
+  // Transición: un gasto vigente y normal de un evento abierto aún se borra (APK anterior).
+  await assertSucceeds(deleteDoc(doc(db('a'), 'Negocios/a/Eventos/e/Gastos/g')));
+  await entorno.withSecurityRulesDisabled(async contexto =>
+    setDoc(doc(contexto.firestore(), 'Negocios/a/Eventos/e/Gastos/g'), gasto()));
+  await assertFails(updateDoc(doc(db('b'), 'Negocios/a/Eventos/e/Gastos/g'), anular()));
+  await assertFails(corregir(db('b'), 'e', 'g', 'g2'));
+  await assertFails(updateDoc(doc(db('admin', { admin: true }), 'Negocios/a/Eventos/e/Gastos/g'), anular()));
+  await assertFails(updateDoc(doc(db('suspendido'), 'Negocios/suspendido/Eventos/e/Gastos/g'), anular()));
+  await assertFails(updateDoc(doc(web('a'), 'Negocios/a/Eventos/e/Gastos/g'), anular()));
+});

@@ -37,7 +37,25 @@ Los permisos de Firestore no cambian las reglas de Storage.
   cantidad de solicitudes públicas.
 - Los eventos terminales no se editan; se impide eliminar eventos con pagos
   y se conserva por pertenencia la lista previa de pagos al actualizar (RN-06).
-  Los gastos de un evento terminal tampoco se alteran (§15).
+  Los gastos de un evento terminal tampoco se alteran (§15), salvo la
+  anulación y el gasto corregido de v2.35 en un evento Finalizado.
+- v2.35: gastos anulados inmutables (DERCAS 11 y 22.1).
+  - Un gasto no se edita: el único `update` es la **anulación** (`anulado`
+    true, `anuladoEn` igual a `request.time`, `motivoAnulacion` de 3 a 120
+    caracteres y `reemplazadoPor` opcional), y ocurre una sola vez. Un gasto
+    anulado no se edita, no se desanula ni se borra. Se acepta además
+    reescribir un gasto vigente sin cambiar sus datos (reintento de red del
+    alta).
+  - El gasto corregido (`corrigeA`) solo se crea en el mismo lote que anula
+    al original, que existía vigente; los dos quedan enlazados
+    (`reemplazadoPor` y `corrigeA`, validados con `getAfter`/`existsAfter`).
+    El gasto corregido no se borra; si estaba mal, se anula y se corrige.
+  - En un evento Finalizado solo se permiten la anulación y el gasto
+    corregido (excepción a §15); en Cancelado, ningún cambio.
+  - Transición: se borran solo gastos vigentes y normales de eventos
+    abiertos, para no romper el APK anterior. Al retirarlo, el borrado se
+    bloquea del todo.
+  - Costo: cada corrección suma de 2 a 3 lecturas de reglas.
 
 ## Compatibilidad F1
 

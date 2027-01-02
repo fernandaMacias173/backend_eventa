@@ -190,7 +190,8 @@ service cloud.firestore {
     }
     // F6 (DERCAS 11): mismos límites que el formulario de la app.
     function gastoValido(d) {
-      return campos(d, ['concepto', 'tipo', 'montoCentavos', 'fecha'], ['nombreAyudante']) &&
+      return campos(d, ['concepto', 'tipo', 'montoCentavos', 'fecha'],
+          ['nombreAyudante', 'corrigeA', 'anulado', 'anuladoEn', 'motivoAnulacion', 'reemplazadoPor']) &&
         d.concepto is string && d.concepto.size() > 0 && d.concepto.size() <= 80 &&
         d.tipo in ['insumo', 'transporte', 'dano', 'ayudante', 'otro'] &&
         d.montoCentavos is int && d.montoCentavos > 0 && d.montoCentavos <= 100000000 &&
@@ -198,6 +199,44 @@ service cloud.firestore {
         (d.tipo != 'ayudante' || ('nombreAyudante' in d && d.nombreAyudante is string &&
           d.nombreAyudante.size() > 0 && d.nombreAyudante.size() <= 60)) &&
         (!('nombreAyudante' in d) || (d.tipo == 'ayudante' && d.nombreAyudante is string));
+    }
+    // v2.35 (DERCAS 11 y 22.1): un gasto no se edita ni desaparece; se anula
+    // con fecha y motivo y, si hace falta, se crea el gasto corregido enlazado.
+    function rutaGasto(uid, id, gastoId) {
+      return /databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)/Gastos/$(gastoId);
+    }
+    function estadoEvento(uid, id) {
+      return get(/databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)).data.estado;
+    }
+    function idGasto(v) {
+      return v is string && v.matches('[A-Za-z0-9_-]{1,128}');
+    }
+    // Ningún gasto nace anulado.
+    function sinAnulacion(d) {
+      return !('anulado' in d) && !('anuladoEn' in d) && !('motivoAnulacion' in d) && !('reemplazadoPor' in d);
+    }
+    // El gasto corregido se crea en el mismo lote que anula al original, que
+    // existía vigente y queda apuntando a este gasto.
+    function correccionValida(d, uid, id, gastoId) {
+      return idGasto(d.corrigeA) && d.corrigeA != gastoId &&
+        exists(rutaGasto(uid, id, d.corrigeA)) &&
+        get(rutaGasto(uid, id, d.corrigeA)).data.get('anulado', false) == false &&
+        getAfter(rutaGasto(uid, id, d.corrigeA)).data.get('anulado', false) == true &&
+        getAfter(rutaGasto(uid, id, d.corrigeA)).data.get('reemplazadoPor', '') == gastoId;
+    }
+    // La anulación es el único cambio posible y ocurre una sola vez: un gasto
+    // anulado ya no se edita, no se desanula y no se borra.
+    function anulacionValida(antes, despues, uid, id, gastoId) {
+      return antes.get('anulado', false) == false && gastoValido(despues) &&
+        despues.diff(antes).affectedKeys()
+          .hasOnly(['anulado', 'anuladoEn', 'motivoAnulacion', 'reemplazadoPor', 'actualizadoEn']) &&
+        despues.anulado == true && despues.anuladoEn == request.time &&
+        texto(despues.get('motivoAnulacion', ''), 3, 120) &&
+        (!('reemplazadoPor' in despues) || (
+          idGasto(despues.reemplazadoPor) && despues.reemplazadoPor != gastoId &&
+          !exists(rutaGasto(uid, id, despues.reemplazadoPor)) &&
+          existsAfter(rutaGasto(uid, id, despues.reemplazadoPor)) &&
+          getAfter(rutaGasto(uid, id, despues.reemplazadoPor)).data.get('corrigeA', '') == gastoId));
     }
     // v2.31 (DERCAS 22.1): contrato de sincronización del Portafolio.
     function portafolioValido(d, uid, id) {
@@ -298,12 +337,25 @@ service cloud.firestore {
           !(resource.data.estado in ['finalizado', 'cancelado']);
         match /Gastos/{gastoId} {
           allow read: if duenoActivo(uid);
-          allow create, update: if duenoEscribe(uid) && gastoValido(request.resource.data) &&
-            !(get(/databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)).data.estado
-              in ['finalizado', 'cancelado']);
+          // Alta normal solo con el evento abierto. En un evento Finalizado solo
+          // entra el gasto corregido (excepción a DERCAS 15, v2.35); en Cancelado, nada.
+          allow create: if duenoEscribe(uid) && gastoValido(request.resource.data) &&
+            sinAnulacion(request.resource.data) &&
+            (('corrigeA' in request.resource.data)
+              ? (estadoEvento(uid, id) != 'cancelado' &&
+                 correccionValida(request.resource.data, uid, id, gastoId))
+              : !(estadoEvento(uid, id) in ['finalizado', 'cancelado']));
+          // Además de anular, se acepta reescribir un gasto vigente sin cambiar sus
+          // datos (reintento de red del alta); nunca uno anulado.
+          allow update: if duenoEscribe(uid) && estadoEvento(uid, id) != 'cancelado' &&
+            (anulacionValida(resource.data, request.resource.data, uid, id, gastoId) ||
+             (resource.data.get('anulado', false) == false && gastoValido(request.resource.data) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['creadoEn', 'actualizadoEn'])));
+          // Transición (v2.35): se borran solo gastos vigentes y normales, y solo
+          // hasta retirar el APK anterior; después el borrado se bloquea del todo.
           allow delete: if duenoEscribe(uid) &&
-            !(get(/databases/$(database)/documents/Negocios/$(uid)/Eventos/$(id)).data.estado
-              in ['finalizado', 'cancelado']);
+            !(estadoEvento(uid, id) in ['finalizado', 'cancelado']) &&
+            resource.data.get('anulado', false) == false && !('corrigeA' in resource.data);
         }
       }
       match /Portafolio/{id} {
